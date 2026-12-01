@@ -54,6 +54,10 @@ class OpenInversion:
     run_cycles: dict[tuple[int, int], int] = field(default_factory=dict)
     last_runner: tuple[int, int] | None = None
     last_runner_since: int | None = None
+    # Mid only counts as inversion if it ran while Low was runnable
+    # (THREADY / THRUNNING). Mid running while Low sleeps holding the
+    # lock is a legitimate remaining hold, not unbounded inversion.
+    medium_preempted_low: bool = False
 
 
 def detect_priority_inversion(trace: Trace) -> list[Finding]:
@@ -106,6 +110,14 @@ def detect_priority_inversion(trace: Trace) -> list[Finding]:
         case.last_runner = None
         case.last_runner_since = None
 
+    def _low_runnable(case: OpenInversion) -> bool:
+        if case.low is None:
+            return False
+        st = threads.get(case.low)
+        if st is None:
+            return False
+        return st.state in {RUNNING, "THREADY"}
+
     def note_runner(case: OpenInversion, key: tuple[int, int], prio: int, ev: Event) -> None:
         credit_runner(case, ev.cycles)
         case.last_runner = key
@@ -124,13 +136,17 @@ def detect_priority_inversion(trace: Trace) -> list[Finding]:
                     case.low_prio = prio
                     case.evidence.append(ev.line_no)
             if (
-                case.low_prio is not None
+                case.low is not None
+                and key != case.low
+                and case.low_prio is not None
                 and case.low_prio < prio < case.high_prio
+                and _low_runnable(case)
             ):
                 med_same = case.medium is not None and case.medium[0] == case.high[0]
                 if case.medium is None or (same and not med_same):
                     case.medium = key
                     case.medium_prio = prio
+                    case.medium_preempted_low = True
                     case.evidence.append(ev.line_no)
 
     for ev in trace.events:
@@ -243,7 +259,11 @@ def _finish(
     low = _label(trace, case.low, threads, case.low_prio)
     dur = trace.duration_ns(case.start_cycles, end_cycles)
     dur_s = f"{dur/1e6:.3f} ms" if dur is not None else f"{end_cycles - case.start_cycles} cycles"
-    classic = case.medium is not None
+    # A mid-priority thread running only while Low is asleep (holding the
+    # lock) is not inversion: High is waiting for the remaining hold time.
+    classic = bool(case.medium is not None and case.medium_preempted_low)
+    if not classic:
+        return None
     if classic:
         med = _label(trace, case.medium, threads, case.medium_prio)
         summary = (

@@ -68,3 +68,15 @@ class ParseSyntheticWide(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ParseUsrevent(unittest.TestCase):
+    def test_official_usrevent_string(self) -> None:
+        trace = parse_traceprinter(SYNTH / "usrevent.trace.txt")
+        ev = next(e for e in trace.events if e.class_name == "USREVENT")
+        self.assertEqual(ev.params.get("EVENT"), "1")
+        self.assertIn("DEADLINE_START", ev.params.get("STR", ""))
+        self.assertEqual(ev.pid, 20)
+        self.assertEqual(ev.tid, 1)
+        self.assertEqual(ev.params.get("period_ns"), "1000000")
+        self.assertEqual(ev.params.get("user_kind"), "DEADLINE_START")

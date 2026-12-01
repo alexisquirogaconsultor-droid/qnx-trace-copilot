@@ -26,10 +26,10 @@ def detect_deadline_misses(
     # key -> (start_cycles, line_no, period_ns)
 
     for ev in trace.events:
-        if ev.class_name != "USER":
+        name = _deadline_kind(ev)
+        if not name:
             continue
         key = ev.thread_key
-        name = ev.event_name.upper()
         declared = _as_int(ev.params.get("period_ns"))
         if key is not None and declared:
             periods[key] = declared
@@ -135,3 +135,22 @@ def _miss(
             "or server of a higher-rate thread is held."
         ),
     )
+
+
+def _deadline_kind(ev) -> str | None:
+    """Return DEADLINE_START / DONE / MISS, or None.
+
+    Accepts the synthetic `USER :DEADLINE_*` form and official
+    `USREVENT:EVENT:N STR:"DEADLINE_* ..."`.
+    """
+    for cand in (
+        ev.event_name,
+        ev.params.get("user_kind") or "",
+        ev.params.get("STR") or "",
+    ):
+        token = str(cand).strip().split(None, 1)[0].rstrip(",").upper() if cand else ""
+        if token in {"DEADLINE_START", "DEADLINE_DONE", "DEADLINE_MISS"}:
+            return token
+    if ev.class_name not in {"USER", "USREVENT"}:
+        return None
+    return None

@@ -1,0 +1,10 @@
+priority_inversion: starting (Low=10, Mid=15, High=40, mutex PTHREAD_PRIO_INHERIT)
+low: taking lock
+low: holding lock for 400 ms (will be preempted)
+high: waiting on lock
+mid: burning CPU for 1500 ms at prio 15
+low: releasing lock
+high: got lock — wait window should be over
+mid: done burning
+priority_inversion: finished
+DEMO_EXIT:0

@@ -1,0 +1,20 @@
+# SYNTHETIC TRACE — not captured from a QNX system.
+# Official traceprinter USREVENT form (SAT tutorial).
+TRACEPRINTER version 1.02
+ -- HEADER FILE INFORMATION --
+       TRACE_FILE_NAME:: synthetic-usrevent
+  TRACE_CYCLES_PER_SEC:: 1000000000
+         TRACE_CPU_NUM:: 1
+         TRACE_SYSNAME:: QNX
+     TRACE_SYS_RELEASE:: 8.0.0
+         TRACE_MACHINE:: synthetic
+ -- KERNEL EVENTS --
+t:0x000003e8 CPU:00 CONTROL :TIME msb:0x00000000, lsb(offset):0x000003e8
+t:0x00000400 CPU:00 PROCESS :PROCCREATE_NAME
+                      ppid:1
+                       pid:20
+                      name:missed_deadline
+t:0x00001000 CPU:00 USREVENT:EVENT:1 STR:"DEADLINE_START pid:20 tid:1 period_ns:1000000 job:1"
+t:0x0007a120 CPU:00 USREVENT:EVENT:1 STR:"DEADLINE_DONE pid:20 tid:1 job:1"
+t:0x000f4240 CPU:00 USREVENT:EVENT:1 STR:"DEADLINE_START pid:20 tid:1 period_ns:1000000 job:2"
+t:0x002625a0 CPU:00 USREVENT:EVENT:1 STR:"DEADLINE_MISS pid:20 tid:1 overdue_ns:500000 job:2"

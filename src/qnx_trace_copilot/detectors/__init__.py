@@ -15,12 +15,18 @@ def analyze(
     irq_latency_ns: float = DEFAULT_IRQ_LATENCY_NS,
     mutex_wait_ns: float = 50_000,
     period_ns: dict[tuple[int, int], int] | None = None,
+    pids: set[int] | None = None,
 ) -> list[Finding]:
-    """Run all rule-based detectors. Findings are ordered by start timestamp."""
+    """Run all rule-based detectors. Findings are ordered by start timestamp.
+
+    If *pids* is set, mutex-contention findings are limited to those
+    processes (the default for `qtc run` is the demo pid, which cuts
+    system-daemon noise). Priority inversion already stays intra-process.
+    """
     findings: list[Finding] = []
     findings.extend(detect_priority_inversion(trace))
     findings.extend(detect_deadline_misses(trace, periods_ns=period_ns))
-    findings.extend(detect_mutex_contention(trace, min_wait_ns=mutex_wait_ns))
+    findings.extend(detect_mutex_contention(trace, min_wait_ns=mutex_wait_ns, pids=pids))
     findings.extend(detect_interrupt_latency(trace, threshold_ns=irq_latency_ns))
     findings.sort(key=lambda f: (f.start_cycles, f.kind))
     return findings

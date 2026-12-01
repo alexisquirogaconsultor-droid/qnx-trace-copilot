@@ -1,0 +1,323 @@
+"""Boot and talk to the local QNX 8.0 QEMU target used by `qtc run`.
+
+On this development box, QEMU 10.0.13 with KVM (--enable-kvm, q35 or pc,
+several CPU models) SIGSEGVs the vCPU thread before the monitor is up.
+The supported path is TCG with `-cpu max,vendor=GenuineIntel`. Times in
+traces are still real guest-cycle times; wall-clock boot is slower than KVM.
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import time
+from pathlib import Path
+
+DEFAULT_IMAGE = Path.home() / "qnx-target"
+DEFAULT_KEY = Path.home() / ".ssh" / "id_ed25519"
+DEFAULT_PORT = 2222
+DEFAULT_USER = "root"
+DEFAULT_HOST = "127.0.0.1"
+# Official mkqnximage --run uses --enable-kvm --cpu host, which hangs here.
+TCG_CPU = "max,vendor=GenuineIntel"
+
+
+class TargetError(RuntimeError):
+    pass
+
+
+def sdp_env() -> dict[str, str]:
+    env = os.environ.copy()
+    script = Path.home() / "qnx800" / "qnxsdp-env.sh"
+    if "QNX_HOST" in env and Path(env["QNX_HOST"]).exists():
+        return env
+    if not script.exists():
+        raise TargetError(f"QNX SDP env not found ({script}); source qnxsdp-env.sh first")
+    raw = subprocess.check_output(
+        ["bash", "-lc", f"set +x; source {script} >/dev/null; env"],
+        text=True,
+    )
+    for line in raw.splitlines():
+        if "=" in line:
+            k, _, v = line.partition("=")
+            env[k] = v
+    if "QNX_HOST" not in env:
+        raise TargetError("qnxsdp-env.sh did not set QNX_HOST")
+    return env
+
+
+def _ssh_opts(key: Path, known_hosts: Path, port: int) -> list[str]:
+    return [
+        "-i",
+        str(key),
+        "-p",
+        str(port),
+        "-o",
+        "StrictHostKeyChecking=accept-new",
+        "-o",
+        f"UserKnownHostsFile={known_hosts}",
+        "-o",
+        "IdentitiesOnly=yes",
+        "-o",
+        "ConnectTimeout=8",
+        "-o",
+        "LogLevel=ERROR",
+    ]
+
+
+class QnxTarget:
+    def __init__(
+        self,
+        image_dir: Path | None = None,
+        ssh_key: Path | None = None,
+        port: int = DEFAULT_PORT,
+        known_hosts: Path | None = None,
+    ) -> None:
+        self.image_dir = Path(image_dir or os.environ.get("QTC_QNX_IMAGE", DEFAULT_IMAGE))
+        self.ssh_key = Path(ssh_key or os.environ.get("QTC_SSH_KEY", DEFAULT_KEY))
+        self.port = port
+        self.host = DEFAULT_HOST
+        self.user = DEFAULT_USER
+        self.known_hosts = known_hosts or Path.home() / ".qtc-known-hosts"
+        self.known_hosts.parent.mkdir(parents=True, exist_ok=True)
+        self.cpu_mode = "tcg"  # documented; kvm is tried only by probe_kvm()
+
+    @property
+    def remote(self) -> str:
+        return f"{self.user}@{self.host}"
+
+    def ssh(self, remote_cmd: str, timeout: int = 120) -> subprocess.CompletedProcess[str]:
+        cmd = ["ssh", *_ssh_opts(self.ssh_key, self.known_hosts, self.port), self.remote, remote_cmd]
+        return subprocess.run(cmd, text=True, capture_output=True, timeout=timeout)
+
+    def scp_to(self, local: Path, remote_path: str) -> None:
+        cmd = [
+            "scp",
+            "-P",
+            str(self.port),
+            *_ssh_opts(self.ssh_key, self.known_hosts, self.port)[2:],  # drop -i/-p already set? keep -i
+        ]
+        # scp uses -P and -i; rebuild cleanly
+        cmd = [
+            "scp",
+            "-i",
+            str(self.ssh_key),
+            "-P",
+            str(self.port),
+            "-o",
+            "StrictHostKeyChecking=accept-new",
+            "-o",
+            f"UserKnownHostsFile={self.known_hosts}",
+            "-o",
+            "IdentitiesOnly=yes",
+            "-o",
+            "LogLevel=ERROR",
+            str(local),
+            f"{self.remote}:{remote_path}",
+        ]
+        r = subprocess.run(cmd, text=True, capture_output=True)
+        if r.returncode != 0:
+            raise TargetError(f"scp to guest failed: {r.stderr or r.stdout}")
+
+    def scp_from(self, remote_path: str, local: Path) -> None:
+        local.parent.mkdir(parents=True, exist_ok=True)
+        cmd = [
+            "scp",
+            "-i",
+            str(self.ssh_key),
+            "-P",
+            str(self.port),
+            "-o",
+            "StrictHostKeyChecking=accept-new",
+            "-o",
+            f"UserKnownHostsFile={self.known_hosts}",
+            "-o",
+            "IdentitiesOnly=yes",
+            "-o",
+            "LogLevel=ERROR",
+            f"{self.remote}:{remote_path}",
+            str(local),
+        ]
+        r = subprocess.run(cmd, text=True, capture_output=True)
+        if r.returncode != 0:
+            raise TargetError(f"scp from guest failed: {r.stderr or r.stdout}")
+
+    def reachable(self) -> bool:
+        try:
+            r = self.ssh("uname -a", timeout=12)
+        except (subprocess.TimeoutExpired, OSError):
+            return False
+        return r.returncode == 0 and "QNX" in (r.stdout + r.stderr)
+
+    def qemu_running(self) -> bool:
+        pidf = self.image_dir / "output" / "qemu.pid"
+        if not pidf.exists():
+            return False
+        try:
+            pid = int(pidf.read_text().strip())
+        except ValueError:
+            return False
+        try:
+            os.kill(pid, 0)
+        except OSError:
+            return False
+        return True
+
+    def boot(self, wait_s: int = 90) -> None:
+        if self.reachable():
+            # Reuse the already-running TCG guest; KVM is not the supported path.
+            if self.cpu_mode == "tcg":
+                self.cpu_mode = f"tcg ({TCG_CPU})"
+            return
+        if not self.qemu_running():
+            self._start_qemu_tcg()
+        deadline = time.time() + wait_s
+        last = ""
+        while time.time() < deadline:
+            if self.reachable():
+                self.cpu_mode = f"tcg ({TCG_CPU})"
+                return
+            time.sleep(2)
+            serial = self.image_dir / "output" / "qemu.out"
+            if serial.exists():
+                last = serial.read_text(errors="replace")[-200:]
+        raise TargetError(
+            f"QNX guest did not accept SSH on {self.host}:{self.port} within {wait_s}s. "
+            f"Serial tail: {last!r}"
+        )
+
+    def _start_qemu_tcg(self) -> None:
+        image = self.image_dir
+        ifs = image / "output" / "ifs.bin"
+        disk = image / "output" / "disk-qemu.vmdk"
+        if not ifs.exists() or not disk.exists():
+            raise TargetError(
+                f"No QEMU image at {image} (need output/ifs.bin and output/disk-qemu.vmdk). "
+                "Build with mkqnximage --type=qemu --arch=x86_64"
+            )
+        (image / "output").mkdir(exist_ok=True)
+        serial = image / "output" / "qemu.out"
+        pidf = image / "output" / "qemu.pid"
+        mon = Path("/tmp/qtc-qemu-mon.sock")
+        if mon.exists():
+            mon.unlink()
+        if serial.exists():
+            serial.write_bytes(b"")
+        qemu = shutil.which("qemu-system-x86_64")
+        if not qemu:
+            raise TargetError("qemu-system-x86_64 not found")
+        # TCG is the supported path on this host (see module docstring).
+        args = [
+            qemu,
+            "-smp",
+            "1",
+            "-cpu",
+            TCG_CPU,
+            "-m",
+            "2G",
+            "-drive",
+            f"file={disk},if=ide,id=drv0",
+            "-netdev",
+            f"user,id=net0,hostfwd=tcp::{self.port}-:22",
+            "-device",
+            "virtio-net-pci,netdev=net0,mac=52:54:00:8b:64:1a",
+            "-display",
+            "none",
+            "-vga",
+            "std",
+            "-kernel",
+            str(ifs),
+            "-serial",
+            f"file:{serial}",
+            "-monitor",
+            f"unix:{mon},server,nowait",
+            "-pidfile",
+            str(pidf),
+        ]
+        log = Path("/tmp/qtc-qemu-stderr.txt")
+        with log.open("w") as err:
+            proc = subprocess.Popen(
+                args,
+                cwd=str(image),
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=err,
+                start_new_session=True,
+            )
+        time.sleep(1)
+        if proc.poll() is not None:
+            raise TargetError(f"QEMU exited immediately: {log.read_text()[:500]}")
+        self.cpu_mode = f"tcg ({TCG_CPU})"
+
+    def stop(self) -> None:
+        pidf = self.image_dir / "output" / "qemu.pid"
+        if not pidf.exists():
+            return
+        try:
+            pid = int(pidf.read_text().strip())
+            os.kill(pid, 15)
+        except (ValueError, OSError):
+            pass
+
+    def build_c(self, source: Path, output: Path, extra_cflags: list[str] | None = None) -> None:
+        env = sdp_env()
+        qcc = Path(env["QNX_HOST"]) / "usr" / "bin" / "qcc"
+        if not qcc.exists():
+            # fallback to PATH after env
+            qcc = Path(shutil.which("qcc", path=env.get("PATH")) or "qcc")
+        cmd = [str(qcc), "-Wall", "-Wextra", "-O2", "-o", str(output), str(source)]
+        if extra_cflags:
+            cmd[1:1] = extra_cflags
+        output.parent.mkdir(parents=True, exist_ok=True)
+        r = subprocess.run(cmd, text=True, capture_output=True, env=env)
+        if r.returncode != 0:
+            raise TargetError(f"qcc failed:\n{r.stderr or r.stdout}")
+
+    def traceprinter(self, kev: Path, out_txt: Path) -> None:
+        env = sdp_env()
+        tool = Path(env["QNX_HOST"]) / "usr" / "bin" / "traceprinter"
+        if not tool.exists():
+            w = shutil.which("traceprinter", path=env.get("PATH"))
+            if not w:
+                raise TargetError("traceprinter not found (source qnxsdp-env.sh)")
+            tool = Path(w)
+        out_txt.parent.mkdir(parents=True, exist_ok=True)
+        r = subprocess.run(
+            [str(tool), "-f", str(kev), "-o", str(out_txt)],
+            text=True,
+            capture_output=True,
+            env=env,
+        )
+        if r.returncode != 0 or not out_txt.exists() or out_txt.stat().st_size == 0:
+            raise TargetError(f"traceprinter failed: {r.stderr or r.stdout}")
+
+    def capture(self, binary: Path, dest_dir: Path, duration_s: float = 8.0, name: str = "run") -> dict[str, Path]:
+        """Upload *binary*, run it under tracelogger -w, copy the .kev back."""
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        remote_bin = f"/data/home/root/{binary.name}"
+        remote_kev = f"/data/home/root/{name}.kev"
+        remote_log = f"/data/home/root/{name}.log"
+        self.scp_to(binary, remote_bin)
+        script = (
+            f"rm -f {remote_kev} {remote_log}; "
+            f"chmod +x {remote_bin}; "
+            f"tracelogger -f {remote_kev} -s {duration_s:g} -w "
+            f"> /data/home/root/{name}.tl.log 2>&1 & "
+            f"TPID=$!; sleep 1; "
+            f"{remote_bin} > {remote_log} 2>&1; "
+            f"echo DEMO_EXIT:$? >> {remote_log}; "
+            f"wait $TPID; ls -l {remote_kev}"
+        )
+        # inversion/deadline runs plus tracelogger duration; add slack
+        timeout = max(60, int(duration_s) + 40)
+        r = self.ssh(script, timeout=timeout)
+        if r.returncode != 0:
+            raise TargetError(f"guest capture failed: {r.stderr or r.stdout}")
+        kev = dest_dir / f"{name}.kev"
+        log = dest_dir / f"{name}.log"
+        txt = dest_dir / f"{name}.traceprinter.txt"
+        self.scp_from(remote_kev, kev)
+        self.scp_from(remote_log, log)
+        self.traceprinter(kev, txt)
+        return {"kev": kev, "log": log, "trace": txt, "ssh": dest_dir / f"{name}.ssh.txt"}

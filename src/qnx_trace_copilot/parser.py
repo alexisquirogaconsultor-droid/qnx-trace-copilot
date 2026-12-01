@@ -105,6 +105,7 @@ def parse_traceprinter_text(text: str, source: str = "<string>") -> Trace:
             event_name = event_match.group(4) or ""
             rest = event_match.group(5).strip()
             params = _parse_params(rest)
+            _enrich_usrevent(class_name, event_name, rest, raw_line, params)
             # CONTROL:TIME carries the official 64-bit clock (msb + lsb offset)
             if class_name == "CONTROL" and event_name == "TIME":
                 declared_msb = _as_int(params.get("msb"))
@@ -168,3 +169,33 @@ def _parse_params(text: str) -> dict[str, str]:
         value = match.group(2).strip().rstrip(",")
         params[key] = value
     return params
+
+def _enrich_usrevent(
+    class_name: str, event_name: str, rest: str, raw_line: str, params: dict[str, str]
+) -> None:
+    """Fill EVENT / STR / payload fields for official USREVENT lines.
+
+    Official traceprinter form (SAT tutorial / System Architecture):
+        t:0x... CPU:00 USREVENT:EVENT:555 STR:"Hello world"
+        t:0x... CPU:00 USREVENT:EVENT:12, d0:26 d1:1975
+
+    The formatted string from trace_logf() is in STR; our demos put
+    DEADLINE_* tokens and pid/tid/period_ns there.
+    """
+    blob = rest or ""
+    if class_name == "USREVENT" or event_name == "EVENT" or "STR:" in raw_line or "EVENT:" in blob or raw_line.startswith("t:") and "USREVENT" in raw_line:
+        m = re.search(r"EVENT:(\d+)", raw_line)
+        if m and "EVENT" not in params:
+            params["EVENT"] = m.group(1)
+        sm = re.search(r'STR:"((?:\\.|[^"\\])*)"', raw_line)
+        if sm:
+            params["STR"] = sm.group(1)
+            # Merge key:value tokens from the user string (pid, tid, period_ns, ...)
+            for k, v in _parse_params(sm.group(1)).items():
+                params.setdefault(k, v)
+            # Leading token (DEADLINE_START / ...)
+            first = sm.group(1).split(None, 1)[0] if sm.group(1).strip() else ""
+            if first and "user_kind" not in params:
+                params["user_kind"] = first.rstrip(",")
+
+

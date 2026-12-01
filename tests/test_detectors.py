@@ -82,3 +82,20 @@ class MutexAndIrqTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class UsreventDeadlineTests(unittest.TestCase):
+    def test_official_usrevent_deadline_miss(self) -> None:
+        trace = parse_traceprinter(SYNTH / "usrevent.trace.txt")
+        misses = [f for f in analyze(trace) if f.kind == "deadline_miss"]
+        self.assertEqual(len(misses), 1, misses)
+        self.assertIn("DEADLINE_MISS", misses[0].detail)
+
+
+class MutexPidScopeTests(unittest.TestCase):
+    def test_pid_filter_drops_other_processes(self) -> None:
+        trace = parse_traceprinter(SYNTH / "mutex_contention.trace.txt")
+        allf = [f for f in analyze(trace) if f.kind == "mutex_contention"]
+        self.assertTrue(allf)
+        none = [f for f in analyze(trace, pids={999999}) if f.kind == "mutex_contention"]
+        self.assertEqual(none, [])

@@ -7,7 +7,9 @@ from ..model import Finding, Trace
 WAIT_STATES = {"THMUTEX": "mutex", "THSEM": "semaphore", "THCONDVAR": "condvar"}
 
 
-def detect_mutex_contention(trace: Trace, min_wait_ns: float = 50_000) -> list[Finding]:
+def detect_mutex_contention(
+    trace: Trace, min_wait_ns: float = 50_000, pids: set[int] | None = None
+) -> list[Finding]:
     findings: list[Finding] = []
     waiting: dict[tuple[int, int], tuple[str, int, int, int | None]] = {}
     # key -> (state, start_cycles, line_no, priority)
@@ -19,6 +21,8 @@ def detect_mutex_contention(trace: Trace, min_wait_ns: float = 50_000) -> list[F
         if key is None:
             continue
         state = ev.event_name
+        if pids is not None and key[0] not in pids:
+            continue
         if state in WAIT_STATES:
             waiting[key] = (state, ev.cycles, ev.line_no, ev.priority)
             continue

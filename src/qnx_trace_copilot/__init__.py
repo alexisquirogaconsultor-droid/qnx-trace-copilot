@@ -6,4 +6,4 @@ from .report import format_report
 from .detectors import analyze
 
 __all__ = ["Finding", "Trace", "parse_traceprinter", "analyze", "format_report"]
-__version__ = "0.1.0"
+__version__ = "0.2.0"

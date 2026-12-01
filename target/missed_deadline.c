@@ -7,23 +7,32 @@
  * A thread wakes every PERIOD_MS. Most jobs do light work and finish on
  * time; every OVERRUN_EVERY-th job burns more than one period so the
  * absolute wakeup is late. The program logs DEADLINE_START / DEADLINE_DONE
- * / DEADLINE_MISS lines on stderr (the host analyzer also understands
- * matching USER events once TraceEvent() hooks are added after the SDP
- * headers are available).
+ * / DEADLINE_MISS both on stderr and, via trace_logf(), as USER-class
+ * string events that traceprinter labels USREVENT.
  *
  * Uses CLOCK_MONOTONIC + TIMER_ABSTIME so the period does not drift by
  * the duration of the work itself (the overrun is still visible as a
  * missed absolute deadline).
+ *
+ * The copilot "detect -> fix -> prove" loop copies this file and defines
+ * QTC_FIX_FIT_PERIOD, which shortens the heavy job so it fits in the period.
  */
 
 #include <errno.h>
 #include <pthread.h>
 #include <sched.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/neutrino.h>
+#include <sys/trace.h>
 #include <time.h>
 #include <unistd.h>
+
+#ifndef QTC_FIX_FIT_PERIOD
+#define QTC_FIX_FIT_PERIOD 0
+#endif
 
 #ifndef PERIOD_MS
 #define PERIOD_MS 10
@@ -32,7 +41,11 @@
 #define LIGHT_MS 2
 #endif
 #ifndef HEAVY_MS
+#if QTC_FIX_FIT_PERIOD
+#define HEAVY_MS 4
+#else
 #define HEAVY_MS 18
+#endif
 #endif
 #ifndef OVERRUN_EVERY
 #define OVERRUN_EVERY 8
@@ -41,9 +54,28 @@
 #define JOBS 24
 #endif
 
+/* User event codes in the official _NTO_TRACE_USERFIRST .. _NTO_TRACE_USERLAST range. */
+#define UEV_DEADLINE 1
+
 static void die(const char *what) {
     fprintf(stderr, "missed_deadline: %s: %s\n", what, strerror(errno));
     exit(1);
+}
+
+static void user_mark(const char *fmt, ...) {
+    char buf[256];
+    va_list ap;
+    int n;
+
+    va_start(ap, fmt);
+    n = vsnprintf(buf, sizeof buf, fmt, ap);
+    va_end(ap);
+    if (n < 0) {
+        return;
+    }
+    fprintf(stderr, "%s\n", buf);
+    /* Integer-only format already expanded; %s is allowed by trace_logf(). */
+    (void)trace_logf(UEV_DEADLINE, "%s", buf);
 }
 
 static void set_prio(int prio) {
@@ -85,8 +117,9 @@ int main(void) {
     }
 
     fprintf(stderr,
-            "missed_deadline: period=%d ms light=%d ms heavy=%d ms every %d jobs, %d jobs\n",
-            PERIOD_MS, LIGHT_MS, HEAVY_MS, OVERRUN_EVERY, JOBS);
+            "missed_deadline: period=%d ms light=%d ms heavy=%d ms every %d jobs, %d jobs%s\n",
+            PERIOD_MS, LIGHT_MS, HEAVY_MS, OVERRUN_EVERY, JOBS,
+            QTC_FIX_FIT_PERIOD ? " (fit-period fix)" : "");
 
     for (i = 1; i <= JOBS; i++) {
         next.tv_nsec += period_ns;
@@ -98,8 +131,8 @@ int main(void) {
             die("clock_nanosleep");
         }
 
-        fprintf(stderr, "DEADLINE_START pid:%d tid:1 period_ns:%ld job:%d\n",
-                (int)getpid(), period_ns, i);
+        user_mark("DEADLINE_START pid:%d tid:1 period_ns:%ld job:%d",
+                  (int)getpid(), period_ns, i);
 
         if ((i % OVERRUN_EVERY) == 0) {
             burn_ms(HEAVY_MS);
@@ -114,12 +147,11 @@ int main(void) {
             overdue = diff_ns(&now, &next);
             if (overdue > period_ns) {
                 misses++;
-                fprintf(stderr,
-                        "DEADLINE_MISS pid:%d tid:1 overdue_ns:%ld job:%d\n",
-                        (int)getpid(), overdue - period_ns, i);
+                user_mark("DEADLINE_MISS pid:%d tid:1 overdue_ns:%ld job:%d",
+                          (int)getpid(), overdue - period_ns, i);
             } else {
-                fprintf(stderr, "DEADLINE_DONE pid:%d tid:1 job:%d\n",
-                        (int)getpid(), i);
+                user_mark("DEADLINE_DONE pid:%d tid:1 job:%d",
+                          (int)getpid(), i);
             }
         }
     }

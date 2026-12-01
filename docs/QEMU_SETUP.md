@@ -1,70 +1,95 @@
-# Running QNX 8.0 in QEMU on this Linux host
+# QNX 8.0 QEMU target
 
-This cannot be finished until a myQNX account exists, the QNX Everywhere
-non-commercial license is accepted and deployed, and QNX Software Center
-has installed SDP 8.0. What is already true on the development box is
-recorded here so the next step is only the licensed download.
+This project uses a `mkqnximage --type=qemu` disk on the host, then a
+**headless TCG** launch so `qtc run` can SSH in, upload a binary, and
+capture traces. Official `mkqnximage --run` is the nicer interactive
+path; it is not what `qtc` uses, because `--run` wants KVM and a bridge.
 
-## Official path (public docs)
+## Supported path: TCG
 
-1. Free non-commercial license: https://www.qnx.com/getqnx
-   (QNX Everywhere; individual, non-commercial use only).
-2. Install [QNX Software Center](https://developers.qnx.com/download/group.html?programid=29178)
-   for Linux (the 11 Feb 2025 listing of QSC 2.0.4 is 99.85 MB; confirm the
-   current build after login).
-3. In QSC, install **QNX SDP 8.0** (typical path `~/qnx800`).
-4. Optional prebuilt desktop image: package `com.qnx.qnx800.quickstart.qemu`
-   (QSTI), unpack with `unpack_qemu_image.sh`.
-5. Load the toolchain and build or run a QEMU image:
+On the development box used for the Phase 2 captures (Debian 13,
+`qemu-system-x86_64` 10.0.13 `1:10.0.13+ds-0+deb13u1`, 1 Dec 2026):
 
-```sh
-source ~/qnx800/qnxsdp-env.sh
-mkdir -p ~/qnx-target && cd ~/qnx-target
-mkqnximage --type=qemu --arch=x86_64
-mkqnximage --run
+- **Boot to SSH**: about **12 s** wall-clock with TCG.
+- **`qtc run ./priority_inversion`** (two 8 s `tracelogger` captures, a
+  `qcc` rebuild, analysis, HTML/Markdown): **21.6 s** wall-clock, guest
+  already up.
+- **`qtc run ./missed_deadline`** (two 5 s captures): **14.8 s** wall-clock.
+
+`tracelogger -s` is guest time (TSC). TCG is slower at *instruction
+throughput* than KVM, but the 8 s capture window still elapses in about
+8 s of host time because the guest clock tracks the host TSC. The
+inversion and deadline numbers in the reports are guest-cycle times
+(`TRACE_CYCLES_PER_SEC=2394432116` on the Phase 2 traces), not host
+wall-clock.
+
+Plain `-cpu qemu64` under TCG entered long mode and then aborted in
+`startup-x86` (`jmp $` / “startup aborted”). The CPU string that boots
+is:
+
+```text
+-cpu max,vendor=GenuineIntel
 ```
 
-`mkqnximage` is documented in the SDP 8.0 Utilities Reference. Exit the
-guest with `Ctrl+A X` or `mkqnximage --stop`. Official QSTI launch uses
-**8 vCPUs and 4 GB of RAM** by default; on a 15 GiB host that is tight, so
-prefer a smaller `mkqnximage` image for CLI work (confirm `--help` after
-the SDP is installed).
+`qtc` launches (equivalent of):
 
-Host OS in the SDP 8.0.5 release notes (25 June 2026): Windows 11, Ubuntu
-24.04 LTS, Ubuntu 22.04 LTS, or RHEL 9 (x86_64 only; not macOS, not ARM).
-**Debian 13 is not listed.** The QSTI guide describes Ubuntu 22.04/24.04
-package names for QEMU and libvirt. This box is Debian 13; treat SDP
-install and `mkqnximage` networking as “try, and note any Ubuntu-specific
-failure.”
+```bash
+qemu-system-x86_64 \
+  -smp 1 -cpu max,vendor=GenuineIntel -m 2G \
+  -drive file=disk-qemu.vmdk,if=ide,id=drv0 \
+  -netdev user,id=net0,hostfwd=tcp::2222-:22 \
+  -device virtio-net-pci,netdev=net0,mac=52:54:00:8b:64:1a \
+  -display none -vga std \
+  -kernel output/ifs.bin \
+  -serial file:output/qemu.out \
+  -monitor unix:/tmp/qtc-qemu-mon.sock,server,nowait \
+  -pidfile output/qemu.pid
+```
 
-Libvirt / bridge packages from the Ubuntu instructions have **not** been
-installed yet. They will be needed if `mkqnximage` expects libvirt’s
-default network.
+SSH: `root@127.0.0.1:2222` with the key passed to `mkqnximage --ssh-ident`.
+`qtc` uses a dedicated known_hosts file (`~/.qtc-known-hosts`).
 
-Official docs do not publish a host disk or RAM minimum for the SDP. The
-Software Center reports space during the install wizard. This box had 43 GB
-free on `/` when checked on 1 December 2026.
+## Image (one time)
 
-## Already done on this box (1 December 2026, Europe/Madrid)
+Requires QNX SDP 8.0 (`source ~/qnx800/qnxsdp-env.sh`), `brctl` /
+`bridge-utils` if you also want official `--run` / `getip`, and
+`iputils-ping`.
 
-- Debian 13, 8× Intel Xeon, 15 GiB RAM, 43 GB free disk.
-- CPU flags include `vmx`. The machine itself is a KVM guest;
-  `/sys/module/kvm_intel/parameters/nested` is `Y`.
-- `/dev/kvm` is `root:pulse-access` (there is no `kvm` group). User `box`
-  was added to `pulse-access`. Nested KVM was verified: `KVM_GET_API_VERSION`
-  is 12 and `KVM_CREATE_VM` succeeds; `qemu-system-x86_64 -accel kvm`
-  starts. Until the next login, use `sg pulse-access` (or a new session)
-  so the group is active.
-- `qemu-system-x86` 10.0.13 is installed from Debian apt (free). The QSTI
-  guide recommends QEMU 10, so a source build of QEMU is not required.
+```bash
+source ~/qnx800/qnxsdp-env.sh
+mkdir -p ~/qnx-target && cd ~/qnx-target
+mkqnximage --type=qemu --arch=x86_64 --cpu=2 --ram=2G \
+  --ssh-ident ~/.ssh/id_ed25519.pub --sshd-pregen=yes
+```
 
-## After login, in order
+`qtc` currently starts the guest with **1** vCPU. That matches the
+Phase 1/2 traces (`TRACE_CPU_NUM=1`) and keeps inversion visible on a
+uniprocessor.
 
-1. myQNX account (address still outstanding).
-2. Request, accept, and **deploy** the Everywhere license.
-3. Download and run QSC; install SDP 8.0 (and optionally the QSTI package).
-4. `source ~/qnx800/qnxsdp-env.sh` and run `mkqnximage` as above, with a
-   modest RAM/CPU config if the help text allows it.
-5. Install libvirt/bridge packages only if `mkqnximage` asks for them.
-6. Cross-compile `target/` with `make`, copy the binaries into the guest,
-   capture traces, run the host analyzer.
+## KVM was tried again, and still is not usable here
+
+The host has `/dev/kvm` and `nested=Y`. Official `mkqnximage --run` uses
+`--enable-kvm --cpu host`. On this box the KVM vCPU thread **SIGSEGVs**
+before the QEMU monitor prompt appears (often ~16 ms after clone;
+`ARCH_REQ_XCOMP_GUEST_PERM` / XTILE was observed on the host CPU).
+
+Re-probed in Phase 2, all of these failed the same way (no `(qemu)`
+prompt):
+
+- `-cpu host`, `qemu64`, `SandyBridge`, `Nehalem`, with and without AMX/XSAVE
+- `-machine q35,accel=kvm` with `max` or `qemu64` plus `vendor=GenuineIntel`
+- `-machine pc,accel=kvm` with `max` plus `vendor=GenuineIntel`
+- `kernel-irqchip=split`
+
+Debian 13 has **no backports package of a newer QEMU** than 10.0.13, so
+that escape hatch was not available.
+
+Until a KVM combination stays up, **TCG is the supported path** and is
+what `qtc run` uses. Times in the reports remain real guest-cycle times.
+
+## Stopping the guest
+
+```bash
+# qtc leaves the guest running so the next command can reuse it
+kill "$(cat ~/qnx-target/output/qemu.pid)"
+```

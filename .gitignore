@@ -15,5 +15,10 @@ images/
 /target/priority_inversion
 /target/missed_deadline
 
-# Keep the captured real .kev used by the analyzer demo
+# Keep captured real .kev files used as analyzer evidence
 !testdata/real/*.kev
+!testdata/real/**/*.kev
+
+# Host-built QNX binaries from `qtc run` (rebuild with qcc)
+testdata/real/runs/*/*.before
+testdata/real/runs/*/*.after
