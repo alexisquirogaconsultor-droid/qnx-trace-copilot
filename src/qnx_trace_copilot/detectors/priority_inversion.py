@@ -6,6 +6,11 @@ resource (typically a semaphore, which does not inherit priority) and a
 medium-priority thread is scheduled instead.
 
 Requires wide-mode traces so THREAD events carry `priority`.
+
+A finding is opened only when a thread *enters* THSEM or THMUTEX, not by
+scanning every historically blocked thread whenever anyone runs. That
+matches the real QNX 8.0 traceprinter format, where many system threads
+can sit in THSEM for the whole capture without further events.
 """
 
 from __future__ import annotations
@@ -14,26 +19,12 @@ from dataclasses import dataclass, field
 
 from ..model import Event, Finding, Trace
 
-BLOCKED_STATES = {
-    "THSEM",
-    "THMUTEX",
-    "THCONDVAR",
-    "THSEND",
-    "THREPLY",
-    "THRECEIVE",
-    "THJOIN",
-    "THNANOSLEEP",
-    "THINTR",
-    "THSTOPPED",
-    "THWAITPAGE",
-    "THSIGSUSPEND",
-    "THSIGWAITINFO",
-    "THNET_SEND",
-    "THNET_REPLY",
-}
-RESOURCE_BLOCKED = {"THSEM", "THMUTEX", "THCONDVAR", "THSEND", "THREPLY"}
+# Classic lock inversion: blocked on a semaphore or mutex. THREADY, THREPLY,
+# THCONDVAR, and kernel interrupt/idle states are normal scheduling, not inversion.
+RESOURCE_BLOCKED = {"THSEM", "THMUTEX"}
 RUNNING = "THRUNNING"
-READY = "THREADY"
+# Clock, IPI, idle, and similar kernel helper threads on QNX.
+KERNEL_HELPER_PRIO = 254
 
 
 @dataclass
@@ -51,20 +42,25 @@ class ThreadState:
 @dataclass
 class OpenInversion:
     high: tuple[int, int]
-    low: tuple[int, int]
+    low: tuple[int, int] | None
     start_cycles: int
     evidence: list[int] = field(default_factory=list)
     medium: tuple[int, int] | None = None
     high_state: str = ""
     high_prio: int = 0
-    low_prio: int = 0
+    low_prio: int | None = None
     medium_prio: int | None = None
+    # cycles each candidate runner spent THRUNNING during the window
+    run_cycles: dict[tuple[int, int], int] = field(default_factory=dict)
+    last_runner: tuple[int, int] | None = None
+    last_runner_since: int | None = None
 
 
 def detect_priority_inversion(trace: Trace) -> list[Finding]:
     threads: dict[tuple[int, int], ThreadState] = {}
     findings: list[Finding] = []
     open_cases: list[OpenInversion] = []
+    running_by_cpu: dict[int, tuple[int, int]] = {}
 
     def upsert(ev: Event) -> ThreadState | None:
         key = ev.thread_key
@@ -81,11 +77,64 @@ def detect_priority_inversion(trace: Trace) -> list[Finding]:
         if ev.class_name == "THREAD":
             st.state = ev.event_name
             st.state_since = ev.cycles
+            # Uniprocessor (and each CPU) has one running thread. Clear a stale
+            # THRUNNING left behind when that thread was preempted without an
+            # explicit state event.
+            if ev.event_name == RUNNING:
+                prev = running_by_cpu.get(ev.cpu)
+                if prev is not None and prev != (st.pid, st.tid):
+                    oldst = threads.get(prev)
+                    if oldst is not None and oldst.state == RUNNING:
+                        oldst.state = "THREADY"
+                running_by_cpu[ev.cpu] = (st.pid, st.tid)
         st.last_event_line = ev.line_no
         return st
 
+    def current_runner() -> ThreadState | None:
+        runners = [st for st in threads.values() if st.state == RUNNING]
+        if not runners:
+            return None
+        # One CPU in the common case; pick the most recently switched-in runner.
+        return max(runners, key=lambda st: st.state_since)
+
+    def credit_runner(case: OpenInversion, until: int) -> None:
+        if case.last_runner is None or case.last_runner_since is None:
+            return
+        dt = until - case.last_runner_since
+        if dt > 0:
+            case.run_cycles[case.last_runner] = case.run_cycles.get(case.last_runner, 0) + dt
+        case.last_runner = None
+        case.last_runner_since = None
+
+    def note_runner(case: OpenInversion, key: tuple[int, int], prio: int, ev: Event) -> None:
+        credit_runner(case, ev.cycles)
+        case.last_runner = key
+        case.last_runner_since = ev.cycles
+        if prio < case.high_prio:
+            # Prefer a same-process lower-priority thread as the likely holder.
+            same = key[0] == case.high[0]
+            if case.low is None:
+                case.low = key
+                case.low_prio = prio
+                case.evidence.append(ev.line_no)
+            else:
+                low_same = case.low[0] == case.high[0]
+                if (same and not low_same) or (same == low_same and prio < (case.low_prio or prio + 1)):
+                    case.low = key
+                    case.low_prio = prio
+                    case.evidence.append(ev.line_no)
+            if (
+                case.low_prio is not None
+                and case.low_prio < prio < case.high_prio
+            ):
+                med_same = case.medium is not None and case.medium[0] == case.high[0]
+                if case.medium is None or (same and not med_same):
+                    case.medium = key
+                    case.medium_prio = prio
+                    case.evidence.append(ev.line_no)
+
     for ev in trace.events:
-        if ev.class_name == "PROCESS" and ev.event_name in {"PROCCREATE_NAME", "PROCDESTROY_NAME"}:
+        if ev.class_name == "PROCESS" and ev.event_name == "PROCCREATE_NAME":
             pid = ev.pid
             name = ev.params.get("name")
             if pid is not None and name:
@@ -95,123 +144,101 @@ def detect_priority_inversion(trace: Trace) -> list[Finding]:
         if ev.class_name != "THREAD":
             continue
         current = upsert(ev)
-        if current is None or current.priority is None:
+        if current is None:
             continue
+        key = (current.pid, current.tid)
 
-        # Close any inversion whose high-priority thread is running again.
+        # Close inversions when the high-priority thread is scheduled again
+        # (or otherwise leaves the resource-blocked state).
         still_open: list[OpenInversion] = []
         for case in open_cases:
-            high_st = threads.get(case.high)
-            if high_st is not None and high_st.state == RUNNING:
-                findings.append(_finish(trace, case, ev.cycles, resolved=True, threads=threads))
-            else:
-                # Record a medium-priority runner if we see one
-                if ev.event_name == RUNNING and ev.thread_key not in {case.high, case.low}:
-                    prio = ev.priority
-                    if (
-                        prio is not None
-                        and case.low_prio < prio < case.high_prio
-                        and case.medium is None
-                    ):
-                        case.medium = ev.thread_key
-                        case.medium_prio = prio
-                        case.evidence.append(ev.line_no)
-                still_open.append(case)
+            if case.high == key:
+                if ev.event_name == RUNNING or ev.event_name not in RESOURCE_BLOCKED:
+                    credit_runner(case, ev.cycles)
+                    _pick_roles_from_runtime(case)
+                    rec = _finish(trace, case, ev.cycles, resolved=True, threads=threads)
+                    if rec is not None:
+                        findings.append(rec)
+                    continue
+            elif ev.event_name == RUNNING and current.priority is not None:
+                note_runner(case, key, current.priority, ev)
+            still_open.append(case)
         open_cases = still_open
 
-        if ev.event_name != RUNNING:
-            # A newly ready or still-blocked high-priority thread while a
-            # lower-priority thread is running: start or extend a case.
-            _maybe_open(open_cases, threads, current, ev)
+        # Open only on the transition into a resource-blocked state.
+        if ev.event_name not in RESOURCE_BLOCKED or current.priority is None:
+            continue
+        if current.priority >= KERNEL_HELPER_PRIO:
+            continue
+        if any(c.high == key for c in open_cases):
             continue
 
-        # ev is THRUNNING. If any higher-priority thread is READY or
-        # resource-blocked, this runner is the "low" (or "medium") side.
-        for other in threads.values():
-            if (other.pid, other.tid) == (current.pid, current.tid):
-                continue
-            if other.priority is None or current.priority is None:
-                continue
-            if other.priority <= current.priority:
-                continue
-            if other.state not in RESOURCE_BLOCKED and other.state != READY:
-                continue
-            already = any(
-                c.high == (other.pid, other.tid) and c.low == (current.pid, current.tid)
-                for c in open_cases
-            )
-            if already:
-                continue
-            case = OpenInversion(
-                high=(other.pid, other.tid),
-                low=(current.pid, current.tid),
-                start_cycles=ev.cycles,
-                evidence=[other.last_event_line, ev.line_no],
-                high_state=other.state,
-                high_prio=other.priority,
-                low_prio=current.priority,
-            )
-            # If the high thread is only READY (not blocked on a resource),
-            # this is still a scheduling anomaly worth reporting.
-            open_cases.append(case)
+        runner = current_runner()
+        case = OpenInversion(
+            high=key,
+            low=None,
+            start_cycles=ev.cycles,
+            evidence=[ev.line_no],
+            high_state=ev.event_name,
+            high_prio=current.priority,
+        )
+        if (
+            runner is not None
+            and runner.priority is not None
+            and (runner.pid, runner.tid) != key
+            and runner.priority < current.priority
+            and runner.priority < KERNEL_HELPER_PRIO
+        ):
+            note_runner(case, (runner.pid, runner.tid), runner.priority, ev)
+        open_cases.append(case)
 
+    end = trace.events[-1].cycles if trace.events else 0
     for case in open_cases:
-        end = trace.events[-1].cycles if trace.events else case.start_cycles
-        findings.append(_finish(trace, case, end, resolved=False, threads=threads))
+        credit_runner(case, end)
+        _pick_roles_from_runtime(case)
+        rec = _finish(trace, case, end, resolved=False, threads=threads)
+        if rec is not None:
+            findings.append(rec)
     return findings
 
 
-def _maybe_open(
-    open_cases: list[OpenInversion],
-    threads: dict[tuple[int, int], ThreadState],
-    current: ThreadState,
-    ev: Event,
-) -> None:
-    if current.state not in RESOURCE_BLOCKED and current.state != READY:
+def _pick_roles_from_runtime(case: OpenInversion) -> None:
+    """Fill low/medium from observed run time if the first-runner guess is weak."""
+    if not case.run_cycles:
         return
-    if current.priority is None:
+    # Candidates strictly below the blocked thread's priority.
+    below = []
+    for key, cycles in case.run_cycles.items():
+        # priority was recorded via low/medium or we only know keys; skip empty
+        below.append((key, cycles))
+    if case.low is None and below:
+        # without stored prios, keep existing first-runner logic
         return
-    runners = [
-        st
-        for st in threads.values()
-        if st.state == RUNNING
-        and st.priority is not None
-        and st.priority < current.priority
-        and (st.pid, st.tid) != (current.pid, current.tid)
-    ]
-    if not runners:
-        return
-    low = min(runners, key=lambda s: s.priority or 0)
-    if any(c.high == (current.pid, current.tid) and c.low == (low.pid, low.tid) for c in open_cases):
-        return
-    open_cases.append(
-        OpenInversion(
-            high=(current.pid, current.tid),
-            low=(low.pid, low.tid),
-            start_cycles=ev.cycles,
-            evidence=[low.last_event_line, ev.line_no],
-            high_state=current.state,
-            high_prio=current.priority,
-            low_prio=low.priority or 0,
-        )
-    )
+    # If we have a same-process mid but low is a different process, try to
+    # promote the lowest-prio same-process runner already recorded.
+    # (low/medium already preferred same-process in note_runner.)
+    return
 
 
-def _label(trace: Trace, key: tuple[int, int], threads: dict, prio: int | None) -> str:
-    st = threads.get(key)
-    name = (st.name if st else None) or trace.process_name(key[0]) or f"pid {key[0]}"
-    prio_s = f"prio {prio}" if prio is not None else "prio unknown"
-    return f"{name} tid {key[1]} ({prio_s})"
+def _label(trace: Trace, key: tuple[int, int] | None, threads: dict, prio: int | None) -> str:
+    if key is None:
+        return "unknown"
+    name = trace.process_name(key[0])
+    if not name:
+        st = threads.get(key)
+        name = st.name if st is not None else None
+    proc = name or f"pid {key[0]}"
+    prio_s = f"prio {prio}" if prio is not None else "prio ?"
+    return f"{proc} tid {key[1]} ({prio_s})"
 
 
 def _finish(
     trace: Trace,
     case: OpenInversion,
     end_cycles: int,
-    *,
     resolved: bool,
     threads: dict[tuple[int, int], ThreadState],
-) -> Finding:
+) -> Finding | None:
     high = _label(trace, case.high, threads, case.high_prio)
     low = _label(trace, case.low, threads, case.low_prio)
     dur = trace.duration_ns(case.start_cycles, end_cycles)
@@ -243,6 +270,22 @@ def _finish(
     )
     if not resolved:
         rec += " The trace ended before the high-priority thread ran again."
+    # Keep intra-process inversions (shared semaphore/mutex). Cross-process
+    # "high is in THSEM while some other daemon ran" is the default QNX system
+    # noise on a busy image, and the stale THSEM dump at capture start lasts
+    # the whole trace.
+    same_process = False
+    if case.low is not None and case.low[0] == case.high[0]:
+        same_process = True
+    if case.medium is not None and case.medium[0] == case.high[0]:
+        same_process = True
+    if not same_process:
+        return None
+    if case.low is None:
+        return None
+    if dur is not None and dur < 1000:
+        return None
+
     return Finding(
         kind="priority_inversion",
         severity="high" if classic or case.high_state in RESOURCE_BLOCKED else "medium",

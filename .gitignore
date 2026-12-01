@@ -10,3 +10,10 @@ build/
 qnx800/
 *.qnximage
 images/
+
+# Built QNX target binaries (rebuild with qcc)
+/target/priority_inversion
+/target/missed_deadline
+
+# Keep the captured real .kev used by the analyzer demo
+!testdata/real/*.kev

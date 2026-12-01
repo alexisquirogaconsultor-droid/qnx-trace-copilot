@@ -6,7 +6,8 @@
 # mistaken for a QNX target binary.
 
 PROGRAMS = priority_inversion missed_deadline
-CFLAGS = -Wall -Wextra -O2 -lpthread
+CFLAGS = -Wall -Wextra -O2
+# pthreads are in libc on QNX; -lpthread is not provided
 
 ifeq ($(QNX_HOST),)
 all:

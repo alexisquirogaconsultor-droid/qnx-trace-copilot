@@ -68,17 +68,16 @@ class Trace:
         return (end_cycles - start_cycles) * 1e9 / cps
 
     def process_name(self, pid: int) -> str | None:
+        """Return the latest process name (exec updates PROCCREATE_NAME)."""
+        name = None
         for ev in self.events:
-            if ev.class_name == "PROCESS" and ev.event_name in {
-                "PROCCREATE_NAME",
-                "PROCDESTROY_NAME",
-            }:
+            if ev.class_name == "PROCESS" and ev.event_name == "PROCCREATE_NAME":
                 ev_pid = ev.pid if ev.pid is not None else _as_int(ev.params.get("pid"))
                 if ev_pid == pid:
-                    name = ev.params.get("name")
-                    if name:
-                        return str(name)
-        return None
+                    n = ev.params.get("name")
+                    if n:
+                        name = str(n)
+        return name
 
 
 @dataclass(frozen=True)

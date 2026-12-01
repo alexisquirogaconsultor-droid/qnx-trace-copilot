@@ -1,0 +1,9 @@
+priority_inversion: starting (Low=10, Mid=15, High=40, semaphore)
+low: taking semaphore
+low: holding semaphore for 400 ms (will be preempted)
+high: waiting on semaphore (expect inversion)
+mid: burning CPU for 1500 ms at prio 15
+mid: done burning
+low: releasing semaphore
+high: got semaphore — inversion window should be over
+priority_inversion: finished
