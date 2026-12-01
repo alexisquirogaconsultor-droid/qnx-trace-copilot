@@ -1,0 +1,22 @@
+# SYNTHETIC TRACE — not captured from a QNX system.
+# A short, well-behaved run: no inversion, no long waits, no IRQ occupancy
+# above the default threshold, no deadline markers. Used as a negative test.
+TRACEPRINTER version 0.94
+ -- HEADER FILE INFORMATION --
+       TRACE_FILE_NAME:: synthetic-clean
+            TRACE_DATE:: Tue Dec  1 17:00:00 2026
+  TRACE_CYCLES_PER_SEC:: 1000000000
+         TRACE_CPU_NUM:: 1
+         TRACE_SYSNAME:: QNX
+     TRACE_SYS_RELEASE:: 8.0.0
+         TRACE_MACHINE:: synthetic
+ -- KERNEL EVENTS --
+t:0x000003e8 CPU:00 CONTROL :TIME msb:0x00000000, lsb(offset):0x000003e8
+t:0x00000400 CPU:00 PROCESS :PROCCREATE_NAME
+                      ppid:1
+                       pid:40
+                      name:clean_app
+t:0x0000044c CPU:00 THREAD  :THCREATE      pid:40 tid:1 priority:10 policy:0
+t:0x00000456 CPU:00 THREAD  :THRUNNING     pid:40 tid:1 priority:10 policy:0
+t:0x00001000 CPU:00 THREAD  :THNANOSLEEP   pid:40 tid:1 priority:10 policy:0
+t:0x00001400 CPU:00 THREAD  :THRUNNING     pid:40 tid:1 priority:10 policy:0

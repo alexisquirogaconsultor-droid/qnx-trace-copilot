@@ -1,0 +1,16 @@
+# SYNTHETIC TRACE — not captured from a QNX system.
+# Hand-written INT_ENTR / INT_EXIT pair: IRQ 0x2b (43) occupies CPU 0 for
+# 200 µs. Tests use a 100 µs threshold, so this must be reported.
+TRACEPRINTER version 0.94
+ -- HEADER FILE INFORMATION --
+       TRACE_FILE_NAME:: synthetic-interrupt-latency
+            TRACE_DATE:: Tue Dec  1 17:00:00 2026
+  TRACE_CYCLES_PER_SEC:: 1000000000
+         TRACE_CPU_NUM:: 1
+         TRACE_SYSNAME:: QNX
+     TRACE_SYS_RELEASE:: 8.0.0
+         TRACE_MACHINE:: synthetic
+ -- KERNEL EVENTS --
+t:0x000003e8 CPU:00 CONTROL :TIME msb:0x00000000, lsb(offset):0x000003e8
+t:0x00001000 CPU:00 INT_ENTR:0x2b (43) inkernel:1
+t:0x000320c0 CPU:00 INT_EXIT:0x2b (43) inkernel:1

@@ -1,0 +1,84 @@
+"""Rule-based detector tests. All input traces are synthetic (see testdata/synthetic)."""
+
+from __future__ import annotations
+
+import unittest
+from pathlib import Path
+
+from qnx_trace_copilot.detectors import analyze
+from qnx_trace_copilot.parser import parse_traceprinter
+from qnx_trace_copilot.report import format_report
+
+ROOT = Path(__file__).resolve().parents[1]
+SYNTH = ROOT / "testdata" / "synthetic"
+
+
+def _kinds(path: str) -> list[str]:
+    trace = parse_traceprinter(SYNTH / path)
+    return [f.kind for f in analyze(trace)]
+
+
+class PriorityInversionTests(unittest.TestCase):
+    def test_classic_three_task_inversion(self) -> None:
+        trace = parse_traceprinter(SYNTH / "priority_inversion.trace.txt")
+        findings = [f for f in analyze(trace) if f.kind == "priority_inversion"]
+        self.assertTrue(findings, "expected a priority inversion finding")
+        text = " ".join(f.summary + f.detail for f in findings)
+        self.assertIn("priority_inversion", text)
+        self.assertIn("tid 1", text)
+        # Medium thread should be mentioned in a classic 3-task case
+        self.assertTrue(
+            any(f.detail.find("medium=(10, 2)") != -1 or "tid 2" in f.summary for f in findings),
+            msg=findings,
+        )
+        self.assertIn("mutexes over semaphores", findings[0].recommendation.lower())
+
+    def test_clean_trace_has_no_inversion(self) -> None:
+        self.assertNotIn("priority_inversion", _kinds("clean.trace.txt"))
+
+
+class DeadlineTests(unittest.TestCase):
+    def test_explicit_deadline_miss_and_on_time_job(self) -> None:
+        trace = parse_traceprinter(SYNTH / "missed_deadline.trace.txt")
+        misses = [f for f in analyze(trace) if f.kind == "deadline_miss"]
+        self.assertEqual(len(misses), 1, misses)
+        self.assertIn("DEADLINE_MISS", misses[0].detail)
+        self.assertIn("missed_deadline", misses[0].summary)
+        # First job (0.5 ms < 1 ms period) must not be reported
+        self.assertNotIn("on time", misses[0].summary.lower())
+
+
+class MutexAndIrqTests(unittest.TestCase):
+    def test_mutex_wait_above_threshold(self) -> None:
+        trace = parse_traceprinter(SYNTH / "mutex_contention.trace.txt")
+        findings = [f for f in analyze(trace) if f.kind == "mutex_contention"]
+        self.assertEqual(len(findings), 1, findings)
+        dur = findings[0].duration_ns(trace)
+        self.assertIsNotNone(dur)
+        self.assertGreater(dur, 200_000)
+        self.assertLess(dur, 210_000)
+
+    def test_short_mutex_wait_is_ignored(self) -> None:
+        # clean.trace.txt has a ~1 µs NANOSLEEP, not a mutex
+        self.assertNotIn("mutex_contention", _kinds("clean.trace.txt"))
+
+    def test_interrupt_occupancy_above_threshold(self) -> None:
+        trace = parse_traceprinter(SYNTH / "interrupt_latency.trace.txt")
+        findings = [f for f in analyze(trace) if f.kind == "interrupt_latency"]
+        self.assertEqual(len(findings), 1, findings)
+        self.assertIn("43", findings[0].summary)
+        dur = findings[0].duration_ns(trace)
+        self.assertGreater(dur, 200_000)
+        self.assertLess(dur, 210_000)
+
+    def test_clean_trace_is_silent(self) -> None:
+        trace = parse_traceprinter(SYNTH / "clean.trace.txt")
+        findings = analyze(trace)
+        self.assertEqual(findings, [])
+        report = format_report(trace, findings)
+        self.assertIn("SYNTHETIC", report)
+        self.assertIn("No findings", report)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "qnx-trace-copilot"
+version = "0.1.0"
+description = "Host-side analyzer for QNX 8.0 kernel traces (traceprinter text): priority inversion, deadline misses, mutex contention, interrupt latency."
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.11"
+authors = [{ name = "Alexis Quiroga" }]
+# No third-party runtime dependencies: the parser and detectors use the stdlib only.
+
+[project.scripts]
+qnx-trace-copilot = "qnx_trace_copilot.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

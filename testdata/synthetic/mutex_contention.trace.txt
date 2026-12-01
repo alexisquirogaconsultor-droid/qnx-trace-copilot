@@ -1,0 +1,21 @@
+# SYNTHETIC TRACE — not captured from a QNX system.
+# Hand-written: a thread spends 200 µs in THMUTEX (wide mode) before running
+# again. The analyzer threshold in tests is 50 µs, so this must be reported.
+TRACEPRINTER version 0.94
+ -- HEADER FILE INFORMATION --
+       TRACE_FILE_NAME:: synthetic-mutex-contention
+            TRACE_DATE:: Tue Dec  1 17:00:00 2026
+  TRACE_CYCLES_PER_SEC:: 1000000000
+         TRACE_CPU_NUM:: 1
+         TRACE_SYSNAME:: QNX
+     TRACE_SYS_RELEASE:: 8.0.0
+         TRACE_MACHINE:: synthetic
+ -- KERNEL EVENTS --
+t:0x000003e8 CPU:00 CONTROL :TIME msb:0x00000000, lsb(offset):0x000003e8
+t:0x00000400 CPU:00 PROCESS :PROCCREATE_NAME
+                      ppid:1
+                       pid:30
+                      name:mutex_holder
+t:0x0000044c CPU:00 THREAD  :THCREATE      pid:30 tid:1 priority:20 policy:0
+t:0x00001000 CPU:00 THREAD  :THMUTEX       pid:30 tid:1 priority:20 policy:0
+t:0x000320c0 CPU:00 THREAD  :THRUNNING     pid:30 tid:1 priority:20 policy:0

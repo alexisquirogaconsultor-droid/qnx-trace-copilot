@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+dist/
+build/
+.pytest_cache/
+*.kev
+# Real QNX SDP / images are licensed and must never be committed
+qnx800/
+*.qnximage
+images/

@@ -1,0 +1,32 @@
+# EXCERPT ADAPTED FROM THE QNX SDP 8.0 traceprinter DOCUMENTATION EXAMPLE.
+# Not a capture from our target. Used only to lock the parser against the
+# published format (header, CONTROL:TIME, multiline PROCESS, THREAD pid/tid).
+# Source: https://qnx.com/developers/docs/8.0/com.qnx.doc.neutrino.utilities/topic/t/traceprinter.html
+# (page updated November 05, 2026)
+TRACEPRINTER version 0.94
+ -- HEADER FILE INFORMATION --
+       TRACE_FILE_NAME:: /scratch/quadlog
+            TRACE_DATE:: Fri Jun  8 13:14:40 2001
+       TRACE_VER_MAJOR:: 0
+       TRACE_VER_MINOR:: 96
+   TRACE_LITTLE_ENDIAN:: TRUE
+        TRACE_ENCODING:: 16 byte events
+       TRACE_BOOT_DATE:: Fri Jun  8 04:31:05 2001
+  TRACE_CYCLES_PER_SEC:: 400181900
+         TRACE_CPU_NUM:: 4
+         TRACE_SYSNAME:: QNX
+        TRACE_NODENAME:: x86quad.gp.qa
+     TRACE_SYS_RELEASE:: 6.1.0
+     TRACE_SYS_VERSION:: 2001/06/04-14:07:56
+         TRACE_MACHINE:: x86pc
+     TRACE_SYSPAGE_LEN:: 2440
+ -- KERNEL EVENTS --
+t:0x1310da15 CPU:01 CONTROL :TIME msb:0x0000000f, lsb(offset):0x1310d81c
+t:0x1310e89d CPU:01 PROCESS :PROCCREATE_NAME
+                      ppid:0
+                       pid:1
+                      name:./procnto-smp-instr
+t:0x1310eee4 CPU:00 THREAD  :THCREATE      pid:1 tid:1
+t:0x1310f052 CPU:00 THREAD  :THRUNNING     pid:1 tid:1
+t:0x1310f144 CPU:01 THREAD  :THCREATE      pid:1 tid:2
+t:0x1310f201 CPU:01 THREAD  :THREADY       pid:1 tid:2

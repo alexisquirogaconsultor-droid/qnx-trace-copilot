@@ -1,0 +1,29 @@
+# SYNTHETIC TRACE — not captured from a QNX system.
+# Hand-written to resemble traceprinter USER events. Convention:
+#   USER :DEADLINE_START pid:P tid:T period_ns:N
+#   USER :DEADLINE_DONE  pid:P tid:T
+#   USER :DEADLINE_MISS  pid:P tid:T overdue_ns:N
+# period is 1 000 000 ns (1 ms). The first job finishes on time; the second
+# is marked DEADLINE_MISS after 1.5 ms of work.
+TRACEPRINTER version 0.94
+ -- HEADER FILE INFORMATION --
+       TRACE_FILE_NAME:: synthetic-missed-deadline
+            TRACE_DATE:: Tue Dec  1 17:00:00 2026
+  TRACE_CYCLES_PER_SEC:: 1000000000
+         TRACE_CPU_NUM:: 1
+         TRACE_SYSNAME:: QNX
+     TRACE_SYS_RELEASE:: 8.0.0
+         TRACE_MACHINE:: synthetic
+ -- KERNEL EVENTS --
+t:0x000003e8 CPU:00 CONTROL :TIME msb:0x00000000, lsb(offset):0x000003e8
+t:0x00000400 CPU:00 PROCESS :PROCCREATE_NAME
+                      ppid:1
+                       pid:20
+                      name:missed_deadline
+t:0x0000044c CPU:00 THREAD  :THCREATE      pid:20 tid:1 priority:30 policy:0
+t:0x00001000 CPU:00 USER    :DEADLINE_START pid:20 tid:1 period_ns:1000000
+t:0x0000100a CPU:00 THREAD  :THRUNNING     pid:20 tid:1 priority:30 policy:0
+t:0x0007a120 CPU:00 USER    :DEADLINE_DONE  pid:20 tid:1
+t:0x000f4240 CPU:00 USER    :DEADLINE_START pid:20 tid:1 period_ns:1000000
+t:0x000f424a CPU:00 THREAD  :THRUNNING     pid:20 tid:1 priority:30 policy:0
+t:0x002625a0 CPU:00 USER    :DEADLINE_MISS  pid:20 tid:1 overdue_ns:500000

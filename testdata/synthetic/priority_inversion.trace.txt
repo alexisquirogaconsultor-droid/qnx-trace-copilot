@@ -1,0 +1,34 @@
+# SYNTHETIC TRACE — not captured from a QNX system.
+# Hand-written to resemble traceprinter (QNX SDP 8.0) wide-mode THREAD events.
+# Scenario: classic three-task priority inversion on a semaphore (no inheritance).
+#   Low  (tid 3, prio 10) holds a semaphore and is preempted
+#   High (tid 1, prio 40) blocks in THSEM
+#   Mid  (tid 2, prio 15) runs and delays Low, so High stays blocked
+# Cycle clock is 1 GHz (1 cycle = 1 ns) for easy tests.
+TRACEPRINTER version 0.94
+ -- HEADER FILE INFORMATION --
+       TRACE_FILE_NAME:: synthetic-priority-inversion
+            TRACE_DATE:: Tue Dec  1 17:00:00 2026
+  TRACE_CYCLES_PER_SEC:: 1000000000
+         TRACE_CPU_NUM:: 1
+         TRACE_SYSNAME:: QNX
+     TRACE_SYS_RELEASE:: 8.0.0
+         TRACE_MACHINE:: synthetic
+ -- KERNEL EVENTS --
+t:0x000003e8 CPU:00 CONTROL :TIME msb:0x00000000, lsb(offset):0x000003e8
+t:0x00000400 CPU:00 PROCESS :PROCCREATE_NAME
+                      ppid:1
+                       pid:10
+                      name:priority_inversion
+t:0x0000044c CPU:00 THREAD  :THCREATE      pid:10 tid:3 priority:10 policy:0
+t:0x00000456 CPU:00 THREAD  :THRUNNING     pid:10 tid:3 priority:10 policy:0
+t:0x000007d0 CPU:00 THREAD  :THCREATE      pid:10 tid:1 priority:40 policy:0
+t:0x000007da CPU:00 THREAD  :THSEM         pid:10 tid:1 priority:40 policy:0
+t:0x00000bb8 CPU:00 THREAD  :THCREATE      pid:10 tid:2 priority:15 policy:0
+t:0x00000bc2 CPU:00 THREAD  :THREADY       pid:10 tid:2 priority:15 policy:0
+t:0x00000bcc CPU:00 THREAD  :THREADY       pid:10 tid:3 priority:10 policy:0
+t:0x00000bd6 CPU:00 THREAD  :THRUNNING     pid:10 tid:2 priority:15 policy:0
+t:0x00001f40 CPU:00 THREAD  :THNANOSLEEP   pid:10 tid:2 priority:15 policy:0
+t:0x00001f4a CPU:00 THREAD  :THRUNNING     pid:10 tid:3 priority:10 policy:0
+t:0x00002328 CPU:00 THREAD  :THSEM         pid:10 tid:3 priority:10 policy:0
+t:0x00002332 CPU:00 THREAD  :THRUNNING     pid:10 tid:1 priority:40 policy:0
