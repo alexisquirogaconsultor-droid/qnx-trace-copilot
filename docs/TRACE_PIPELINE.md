@@ -62,7 +62,7 @@ qtc run ./demo
 - **mutex_contention** — `THMUTEX` / `THSEM` waits longer than the
   threshold. `qtc run` scopes this to the demo pid (discovered from
   `PROCCREATE_NAME`) and defaults the threshold to 1000 µs.
-- **interrupt_latency** — interrupt occupancy above a threshold.
+- **interrupt_latency** — module name for historical reasons; it measures **interrupt occupancy** above a threshold, not interrupt-entry latency.
 
 Fixes are applied to a **copy** of the demo source:
 

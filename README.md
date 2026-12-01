@@ -30,6 +30,9 @@ qtc run ./pulse_drop            # private pulse pool refuses MsgSendPulse() (EAG
 
 `timeline.html` is self-contained (per-thread SVG lanes, the inversion or
 miss window highlighted, evidence line numbers in the `traceprinter` text).
+
+![Before/after timeline for priority inversion on a real QNX 8.0 trace](docs/img/timeline-priority-inversion.png)
+
 `SUMMARY.md` is the same story in Markdown. Explanations are rule-based by
 default. An optional local Ollama model may add a paragraph *if it is
 already installed*; the tool never calls a paid API and never blocks on
@@ -43,6 +46,24 @@ LLM output. This box has no Ollama, so the shipped reports are rule-based.
 | **Target** | `mkqnximage --type=qemu --arch=x86_64` image (QSTI `com.qnx.qnx800.quickstart.qemu`) run under **QEMU TCG** with `-cpu max,vendor=GenuineIntel` (1 vCPU, 2 GB RAM, user-mode networking, SSH on host port 2222). KVM is not used; see `docs/QEMU_SETUP.md`. |
 | **Toolchain** | `qcc` **12.2.0**, target `gcc_ntox86_64` (`qcc -V` default). Guest tools: `tracelogger -w` (wide mode). Host tool: `traceprinter`. |
 | **Host** | Debian 13 x86_64, `qemu-system-x86_64` 10.0.13, Python 3.11+ (stdlib only). |
+
+
+## QNX-specific technologies (for reviewers)
+
+The QNX Global Hackathon bonus *Best Use of QNX-specific Technologies* asks for
+creative, impactful, or sophisticated use of unique QNX capabilities, “including
+but not limited to native message passing, resource managers, microkernel
+architecture, startup and boot customization, real-time services, and security
+policies.” This project does **not** claim startup/boot customization or
+security policies. Where each claim lives:
+
+| Official capability | What this project does | Where to verify |
+| --- | --- | --- |
+| Real-time services | Wide-mode `tracelogger` + `traceprinter`; `SCHED_RR` and thread priorities; `PTHREAD_PRIO_INHERIT` vs semaphores that do not inherit; deadline `USREVENT`s via `trace_logf()` | `qemu_target.py`, `target/priority_inversion.c`, `target/missed_deadline.c`, `testdata/real/runs/` |
+| Microkernel architecture | Analysis of a real Neutrino kernel trace (`.kev`), including the blocking states the kernel emits (`THSEM`, `THMUTEX`, `THSEND`, `THREPLY`, `THRECEIVE`, …) | `testdata/real/runs/*/*.kev`, `parser.py`, `detectors/ipc.py`, `timeline.html` |
+| Native message passing | Detectors for `MsgSend` / `MsgReceive` / `MsgReply` deadlock cycles and priority inversion through messages (`_NTO_CHF_FIXED_PRIORITY`). Committed capture: deadlock cycle **1500.421 ms** → 0 findings, worst client `MsgSend()` **3.823 ms**; inversion **1605.329 ms** → **191.356 ms** (delta **1413.973 ms**), inversion finding gone | `detectors/ipc.py`, `target/ipc_deadlock.c`, `target/ipc_prio_inversion.c`, `testdata/real/runs/ipc_deadlock/`, `testdata/real/runs/ipc_prio_inversion/` |
+| Resource managers | `ipc_send_blocked` on a single-threaded `resmgr_attach()` path; fix adds receive threads and `iofunc_attr_unlock()` around slow work. Committed capture: worst **197.205 ms** (mean 174.060 ms) → **no** finding, worst **1.116 ms** (mean 0.876 ms) | `target/slow_resmgr.c`, `testdata/real/runs/slow_resmgr/`, probe `testdata/real/probes/slow_resmgr_threads_without_attr_unlock.log` |
+| Pulses | `pulse_dropped` on `MsgSendPulse()` `EAGAIN` when a private pulse pool runs dry. Committed capture: **96 of 129** pulses refused, 33 received, peak backlog **32** / max queued 8 → pool sized to **64**: **0 refused**, 129/129 received | `target/pulse_drop.c`, `testdata/real/runs/pulse_drop/` |
 
 ## Build and run, step by step
 
@@ -62,13 +83,17 @@ cd -
 python3 -m venv .venv && . .venv/bin/activate
 pip install -e .
 
-# 3. (optional) build the two QNX demos by hand with qcc; `qtc run` also builds them itself.
+# 3. (optional) build the QNX demos by hand with qcc; `qtc run` also builds them itself.
 #    The Makefile refuses to use host gcc.
 make -C target
 
 # 4. Detect -> fix -> prove, live on the QNX guest (SSH key: ~/.ssh/id_ed25519, or set QTC_SSH_KEY)
 qtc run ./priority_inversion     # ~30 s: boots/reuses the guest, 2 captures
 qtc run ./missed_deadline        # ~15 s
+qtc run ./ipc_deadlock
+qtc run ./ipc_prio_inversion
+qtc run ./slow_resmgr
+qtc run ./pulse_drop
 # open <out>/timeline.html and <out>/SUMMARY.md  (default out: testdata/real/runs/<demo>)
 ```
 
@@ -93,7 +118,10 @@ Guest traces: 20:24:38 and 20:24:49 Europe/Madrid (1 Dec 2026).
 
 The after demo log also changes order: High gets the lock *before* Mid
 finishes burning 1500 ms of CPU — Mid can no longer starve the boosted
-holder.
+holder. The after `timeline.html` may still list the 401.660 ms wait as
+`mutex_contention` (it is above the 1000 µs threshold). That is the
+expected `HOLD_MS=400` hold, not a failed fix; the `priority_inversion`
+finding is gone.
 
 ### Missed deadline — `testdata/real/runs/missed_deadline/`
 
@@ -109,6 +137,9 @@ trace data.
 
 Raising the thread's priority cannot make 18 ms of work fit in 10 ms; the
 copilot shortens the work (or you lengthen the period).
+
+![Deadline-miss timeline, before and after the fix](docs/img/timeline-missed-deadline.png)
+
 
 ### Re-run on the same day (also real)
 
@@ -171,6 +202,9 @@ the demo's own `stderr` log is the cross-check.
 Delta of the inversion demo: **1413.973 ms** shorter. The before/after
 `.kev`, `traceprinter` text, demo logs, the compiled `fixed/*.fixed.c`,
 `SUMMARY.md` and `timeline.html` are in each directory.
+
+![Message-passing priority inversion timeline on a real QNX 8.0 trace](docs/img/timeline-ipc-prio-inversion.png)
+
 
 ### What QNX 8.0 actually does (measured, not assumed)
 
@@ -245,6 +279,7 @@ Mutex-contention findings are scoped to the target pid by default during
 - `docs/QEMU_SETUP.md` — TCG is the supported path; KVM probe results
 - `docs/TRACE_PIPELINE.md` — tracelogger → `.kev` → traceprinter → analyzer
 - `docs/CODELAB.md` — walkthrough of the detect → fix → prove loop on QNX 8.0
+- `docs/img/` — timeline screenshots used in this README and the Devpost gallery
 
 ## Requirements
 

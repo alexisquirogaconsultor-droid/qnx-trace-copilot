@@ -202,7 +202,7 @@ def write_html(
         body.append("<dl class='meta'>" + "".join(
             f"<dt>{html.escape(k)}</dt><dd>{html.escape(v)}</dd>" for k, v in meta.items()
         ) + "</dl>")
-    body.append("<h2>Before (fault injected)</h2>")
+    body.append("<h2>Before (demo with the bug)</h2>")
     body.append(_lanes_svg(before, segs_b, win))
     body.append(_finding_block(before, before_findings, "Findings before the fix"))
     if after is not None:
