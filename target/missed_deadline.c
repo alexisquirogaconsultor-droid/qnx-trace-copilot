@@ -16,6 +16,8 @@
  *
  * The copilot "detect -> fix -> prove" loop copies this file and defines
  * QTC_FIX_FIT_PERIOD, which shortens the heavy job so it fits in the period.
+ *
+ * Exit status: 0 if every job met its period, 1 if any job missed.
  */
 
 #include <errno.h>
@@ -157,5 +159,6 @@ int main(void) {
     }
 
     fprintf(stderr, "missed_deadline: finished, misses=%d\n", misses);
-    return misses > 0 ? 0 : 1;
+    /* 0 = every job met its period; 1 = at least one miss. */
+    return misses > 0 ? 1 : 0;
 }

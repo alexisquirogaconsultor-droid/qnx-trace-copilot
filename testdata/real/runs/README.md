@@ -24,3 +24,10 @@ Guest `TRACE_DATE` is UTC. Europe/Madrid (UTC+1) local times:
 `TRACE_CYCLES_PER_SEC=2394432116`, `TRACE_CPU_NUM=1`, `TRACE_SYS_RELEASE=8.0.0`.
 
 Headline numbers are in the repo `README.md` and in each `SUMMARY.md`.
+
+The committed `missed_deadline` logs record `DEMO_EXIT:0` on the faulted
+run (there were misses) and `DEMO_EXIT:1` on the fixed run (zero misses).
+That inversion was a bug in `target/missed_deadline.c` (the process exit
+status was backwards). The source now exits 0 when there are no misses
+and 1 when there are. The log files themselves are unchanged historical
+captures.
