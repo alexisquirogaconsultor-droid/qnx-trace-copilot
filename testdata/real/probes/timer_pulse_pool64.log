@@ -1,0 +1,8 @@
+PULSE_POOL size=64 period_us=2000 flush_every=60 flush_ms=40
+FLUSH tick=60 expected=60
+FLUSH tick=120 expected=120
+FLUSH tick=180 expected=180
+FLUSH tick=240 expected=240
+FLUSH tick=300 expected=300
+PULSE_RESULT received=300 expected=320 lost=20 elapsed_us=641487 pool=64
+DEMO_EXIT:0

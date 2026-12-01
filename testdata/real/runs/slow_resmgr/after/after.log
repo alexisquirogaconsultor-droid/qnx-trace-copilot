@@ -1,0 +1,11 @@
+RESMGR_UP path=/dev/qtc_slow threads=3 bulk_ms=200
+STATUS_READ i=0 latency_us=1287
+STATUS_READ i=1 latency_us=1143
+STATUS_READ i=2 latency_us=1141
+STATUS_READ i=3 latency_us=1194
+STATUS_READ i=4 latency_us=1132
+STATUS_READ i=5 latency_us=1094
+STATUS_READ i=6 latency_us=1188
+STATUS_READ i=7 latency_us=1124
+STATUS_RESULT n=8 worst_us=1287 mean_us=1163 threads=3
+DEMO_EXIT:0

@@ -1,0 +1,9 @@
+ipc_deadlock: start (fix=1)
+IPC_CLIENT_SEND client=1 server=A
+IPC_CLIENT_SEND client=2 server=B
+IPC_FORWARD server=A -> peer (MsgSend)
+IPC_CLIENT_DONE client=2 rtt_us=374
+IPC_PULSE server=A code=5
+IPC_CLIENT_DONE client=1 rtt_us=4059
+ipc_deadlock: both clients done rtt1_us=4059 rtt2_us=374
+DEMO_EXIT:0

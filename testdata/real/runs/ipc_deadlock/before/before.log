@@ -1,0 +1,7 @@
+ipc_deadlock: start (fix=0)
+IPC_CLIENT_SEND client=1 server=A
+IPC_CLIENT_SEND client=2 server=B
+IPC_FORWARD server=B -> peer (MsgSend)
+IPC_FORWARD server=A -> peer (MsgSend)
+IPC_DEADLOCK watchdog=1500ms client1_done=0 client2_done=0
+DEMO_EXIT:3

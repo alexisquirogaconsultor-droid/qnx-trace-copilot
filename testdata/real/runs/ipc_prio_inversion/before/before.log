@@ -1,0 +1,11 @@
+ipc_prio_inversion: channel flags=0x1 (Low=10 Mid=15 High=40, server=10)
+SRV_BEGIN who=low sender_prio=10
+MID_BURN ms=1500
+MID_DONE
+SRV_END who=low
+SRV_BEGIN who=high sender_prio=40
+CLIENT_DONE who=low wait_us=1515593
+SRV_END who=high
+CLIENT_DONE who=high wait_us=1605376
+ipc_prio_inversion: finished
+DEMO_EXIT:0

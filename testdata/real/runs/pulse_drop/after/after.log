@@ -1,0 +1,3 @@
+PULSE_POOL size=64 bursts=4 burst_len=32 consume_us=500
+PULSE_RESULT sent=128 received=128 lost=0 send_failed_eagain=0 seq_gaps=0 pool=64
+DEMO_EXIT:0

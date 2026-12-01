@@ -14,6 +14,10 @@ images/
 # Built QNX target binaries (rebuild with qcc)
 /target/priority_inversion
 /target/missed_deadline
+/target/ipc_deadlock
+/target/ipc_prio_inversion
+/target/slow_resmgr
+/target/pulse_drop
 
 # Keep captured real .kev files used as analyzer evidence
 !testdata/real/*.kev

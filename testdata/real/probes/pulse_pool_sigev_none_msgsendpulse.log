@@ -1,0 +1,3 @@
+PULSE_POOL size=8 bursts=4 burst_len=32 consume_us=500
+demo: MsgSendPulse: Resource temporarily unavailable
+DEMO_EXIT:1

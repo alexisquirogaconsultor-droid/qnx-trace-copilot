@@ -1,0 +1,3 @@
+PULSE_POOL size=8 bursts=4 burst_len=32 consume_us=500
+Killed 
+DEMO_EXIT:137
