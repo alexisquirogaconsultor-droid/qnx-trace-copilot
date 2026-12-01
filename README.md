@@ -27,6 +27,46 @@ default. An optional local Ollama model may add a paragraph *if it is
 already installed*; the tool never calls a paid API and never blocks on
 LLM output. This box has no Ollama, so the shipped reports are rule-based.
 
+## QNX version, target, toolchain
+
+| | |
+|---|---|
+| **QNX** | QNX Software Development Platform (SDP) **8.0** — baseline `com.qnx.qnx800`, patch **8.0.6** (installed with QNX Software Center 2.0.4, QNX Everywhere non-commercial license). Guest reports `release=8.0.0` in the trace header. |
+| **Target** | `mkqnximage --type=qemu --arch=x86_64` image (QSTI `com.qnx.qnx800.quickstart.qemu`) run under **QEMU TCG** with `-cpu max,vendor=GenuineIntel` (1 vCPU, 2 GB RAM, user-mode networking, SSH on host port 2222). KVM is not used; see `docs/QEMU_SETUP.md`. |
+| **Toolchain** | `qcc` **12.2.0**, target `gcc_ntox86_64` (`qcc -V` default). Guest tools: `tracelogger -w` (wide mode). Host tool: `traceprinter`. |
+| **Host** | Debian 13 x86_64, `qemu-system-x86_64` 10.0.13, Python 3.11+ (stdlib only). |
+
+## Build and run, step by step
+
+```bash
+# 0. QNX SDP 8.0 installed (QNX Everywhere / QDL non-commercial) in ~/qnx800
+source ~/qnx800/qnxsdp-env.sh
+qcc -V            # 12.2.0,gcc_ntox86_64 must be the default
+
+# 1. One-time: build the QEMU image (details in docs/QEMU_SETUP.md)
+mkdir -p ~/qnx-target && cd ~/qnx-target
+mkqnximage --type=qemu --arch=x86_64 --cpu=2 --ram=2G \
+  --ssh-ident ~/.ssh/id_ed25519.pub --sshd-pregen=yes
+# (mkqnximage builds output/ifs.bin and disk-qemu.vmdk)
+cd -
+
+# 2. Install the tool (no third-party dependencies)
+python3 -m venv .venv && . .venv/bin/activate
+pip install -e .
+
+# 3. (optional) build the two QNX demos by hand with qcc; `qtc run` also builds them itself.
+#    The Makefile refuses to use host gcc.
+make -C target
+
+# 4. Detect -> fix -> prove, live on the QNX guest (SSH key: ~/.ssh/id_ed25519, or set QTC_SSH_KEY)
+qtc run ./priority_inversion     # ~30 s: boots/reuses the guest, 2 captures
+qtc run ./missed_deadline        # ~15 s
+# open <out>/timeline.html and <out>/SUMMARY.md  (default out: testdata/real/runs/<demo>)
+```
+
+Unit tests (19, no QNX needed): `PYTHONPATH=src python3 -m unittest discover -s tests -v`.
+Stop the guest: `kill "$(cat ~/qnx-target/output/qemu.pid)"`.
+
 ## Real before / after (not invented)
 
 Captured on QNX 8.0.0 in QEMU TCG (`-cpu max,vendor=GenuineIntel`),
@@ -61,6 +101,18 @@ trace data.
 
 Raising the thread's priority cannot make 18 ms of work fit in 10 ms; the
 copilot shortens the work (or you lengthen the period).
+
+### Re-run on the same day (also real)
+
+A fresh `qtc run ./priority_inversion` on the same guest (1 Dec 2026, 20:36
+Europe/Madrid, `TRACE_CYCLES_PER_SEC=2396499569`) gave **1535.763 ms** before
+and **401.756 ms** after (delta 1134.008 ms). Numbers move by a few ms
+between runs; the table above is the committed capture under
+`testdata/real/runs/`. That re-run also exposed a false positive
+(a daemon from another process, `io-sock`, was counted as the "medium"
+thread while Low slept holding the lock); the detector now only counts
+same-process threads, and the capture is checked in as a regression test
+(`testdata/real/regress/`).
 
 ## Commands
 
@@ -98,6 +150,6 @@ Mutex-contention findings are scoped to the target pid by default during
   `-cpu max,vendor=GenuineIntel` is the supported accelerator on this
   project; see `docs/QEMU_SETUP.md` for the KVM attempts.
 
-18 unit tests: `PYTHONPATH=src python3 -m unittest discover -s tests -v`
+19 unit tests: `PYTHONPATH=src python3 -m unittest discover -s tests -v`
 
 License: MIT.

@@ -33,6 +33,14 @@ class PriorityInversionTests(unittest.TestCase):
         )
         self.assertIn("mutexes over semaphores", findings[0].recommendation.lower())
 
+    def test_cross_process_daemon_is_not_the_medium_thread(self) -> None:
+        """Real QNX 8.0 capture (1 Dec 2026) of the fixed demo: io-sock (another
+        process, prio 21) ran while Low slept holding a PRIO_INHERIT mutex.
+        That used to be reported as an inversion; it must not be."""
+        real = ROOT / "testdata" / "real" / "regress" / "pi_after_io_sock_noise.traceprinter.txt"
+        trace = parse_traceprinter(real)
+        self.assertEqual([f for f in analyze(trace) if f.kind == "priority_inversion"], [])
+
     def test_clean_trace_has_no_inversion(self) -> None:
         self.assertNotIn("priority_inversion", _kinds("clean.trace.txt"))
 

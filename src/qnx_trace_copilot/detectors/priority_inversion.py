@@ -141,6 +141,10 @@ def detect_priority_inversion(trace: Trace) -> list[Finding]:
                 and case.low_prio is not None
                 and case.low_prio < prio < case.high_prio
                 and _low_runnable(case)
+                # Inversion over a shared lock is intra-process. A daemon of
+                # another process (e.g. io-sock) that happens to run while the
+                # holder sleeps is system noise, not the "medium" thread.
+                and same
             ):
                 med_same = case.medium is not None and case.medium[0] == case.high[0]
                 if case.medium is None or (same and not med_same):
