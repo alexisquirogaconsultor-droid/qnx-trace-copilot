@@ -170,6 +170,7 @@ def run_demo(
     plan = None
     after = None
     after_findings: list[Finding] | None = None
+    pids_a: set[int] | None = None
     if not skip_fix:
         plans = propose(before_findings, source, dest / "fixed")
         if plans:
@@ -214,6 +215,7 @@ def run_demo(
         after=after,
         after_findings=after_findings,
         pids=pids or None,
+        after_pids=(pids_a or None),
         title=f"qnx-trace-copilot — {source.stem}",
         meta=meta,
         markdown_summary=md,

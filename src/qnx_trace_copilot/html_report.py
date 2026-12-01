@@ -53,6 +53,18 @@ def _thread_segments(trace: Trace, pids: set[int] | None) -> dict[tuple[int, int
     return segs
 
 
+def _thread_prios(trace: Trace) -> dict[tuple[int, int], int]:
+    """Last priority seen per thread (wide-mode THREAD events carry it).
+
+    Threads start with their creator's priority and set their own right
+    after, so the last value is closest to the thread's base priority."""
+    out: dict[tuple[int, int], int] = {}
+    for ev in trace.events:
+        if ev.class_name == "THREAD" and ev.thread_key is not None and ev.priority is not None:
+            out[ev.thread_key] = ev.priority
+    return out
+
+
 def _window(trace: Trace, findings: list[Finding]) -> tuple[float, float] | None:
     interesting = [f for f in findings if f.kind in {"priority_inversion", "deadline_miss"}]
     if not interesting:
@@ -94,7 +106,7 @@ def _lanes_svg(
     segments: dict[tuple[int, int], list[tuple[float, float, str]]],
     window: tuple[float, float] | None,
     width: int = 960,
-    row_h: int = 22,
+    row_h: int = 26,
 ) -> str:
     if not segments:
         return "<p>No THREAD segments for the selected pid.</p>"
@@ -111,7 +123,8 @@ def _lanes_svg(
             xmin, xmax = window[0], window[1] + 1
     span = max(xmax - xmin, 0.001)
     keys = sorted(segments, key=lambda k: (k[0], k[1]))
-    label_w = 220
+    prios = _thread_prios(trace)
+    label_w = 300
     plot_w = width - label_w - 16
     height = 40 + row_h * len(keys)
     parts = [
@@ -131,10 +144,11 @@ def _lanes_svg(
         )
     for i, key in enumerate(keys):
         y = 32 + i * row_h
-        name = trace.process_name(key[0]) or f"pid {key[0]}"
-        label = f"{name} tid {key[1]}"
+        name = (trace.process_name(key[0]) or f"pid {key[0]}").rsplit("/", 1)[-1]
+        prio = prios.get(key)
+        label = f"{name} tid {key[1]}" + (f" prio {prio}" if prio is not None else "")
         parts.append(
-            f'<text x="8" y="{y+14}" fill="#d7dde8" font-size="11" font-family="ui-monospace,monospace">'
+            f'<text x="8" y="{y+14}" fill="#d7dde8" font-size="12" font-family="ui-monospace,monospace">'
             f"{html.escape(label)}</text>"
         )
         for t0, t1, st in segments[key]:
@@ -170,6 +184,7 @@ def write_html(
     after: Trace | None = None,
     after_findings: list[Finding] | None = None,
     pids: set[int] | None = None,
+    after_pids: set[int] | None = None,
     title: str = "qnx-trace-copilot",
     meta: dict[str, str] | None = None,
     markdown_summary: str = "",
@@ -191,7 +206,8 @@ def write_html(
     body.append(_lanes_svg(before, segs_b, win))
     body.append(_finding_block(before, before_findings, "Findings before the fix"))
     if after is not None:
-        segs_a = _thread_segments(after, pids)
+        # The fixed binary runs as a new process, so its pid differs from the before run.
+        segs_a = _thread_segments(after, after_pids if after_pids is not None else pids)
         win_a = _window(after, after_findings or [])
         # use same window scale? show after's own window or the before window for comparison
         body.append("<h2>After (fix applied)</h2>")

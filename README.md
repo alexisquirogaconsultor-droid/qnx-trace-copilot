@@ -64,7 +64,7 @@ qtc run ./missed_deadline        # ~15 s
 # open <out>/timeline.html and <out>/SUMMARY.md  (default out: testdata/real/runs/<demo>)
 ```
 
-Unit tests (19, no QNX needed): `PYTHONPATH=src python3 -m unittest discover -s tests -v`.
+Unit tests (20, no QNX needed): `PYTHONPATH=src python3 -m unittest discover -s tests -v`.
 Stop the guest: `kill "$(cat ~/qnx-target/output/qemu.pid)"`.
 
 ## Real before / after (not invented)
@@ -150,6 +150,6 @@ Mutex-contention findings are scoped to the target pid by default during
   `-cpu max,vendor=GenuineIntel` is the supported accelerator on this
   project; see `docs/QEMU_SETUP.md` for the KVM attempts.
 
-19 unit tests: `PYTHONPATH=src python3 -m unittest discover -s tests -v`
+20 unit tests: `PYTHONPATH=src python3 -m unittest discover -s tests -v`
 
 License: MIT.

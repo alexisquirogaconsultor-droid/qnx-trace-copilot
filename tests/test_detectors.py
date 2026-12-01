@@ -107,3 +107,20 @@ class MutexPidScopeTests(unittest.TestCase):
         self.assertTrue(allf)
         none = [f for f in analyze(trace, pids={999999}) if f.kind == "mutex_contention"]
         self.assertEqual(none, [])
+
+
+class HtmlReportTests(unittest.TestCase):
+    def test_after_lanes_use_the_after_pid(self) -> None:
+        """The fixed binary is a new process; its lanes must not be filtered by the before pid."""
+        import tempfile
+
+        from qnx_trace_copilot.html_report import write_html
+
+        trace = parse_traceprinter(SYNTH / "priority_inversion.trace.txt")
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d) / "t.html"
+            write_html(out, before=trace, before_findings=[], after=trace, after_findings=[],
+                       pids={9999}, after_pids={10})
+            text = out.read_text(encoding="utf-8")
+        self.assertIn("No THREAD segments", text)  # before: pid filter matches nothing
+        self.assertIn("<svg", text)  # after: filtered by after_pids
