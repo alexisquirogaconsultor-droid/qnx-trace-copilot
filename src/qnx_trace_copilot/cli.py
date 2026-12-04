@@ -98,7 +98,30 @@ def _cmd_run(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_evidence_pack(args: argparse.Namespace) -> int:
+    from .evidence_pack import write_pack
+
+    try:
+        json_path, md_path = write_pack(
+            args.run_dir,
+            args.output or args.run_dir / "evidence-pack",
+            pids=set(args.pids) if args.pids else None,
+        )
+    except (FileNotFoundError, OSError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    print(f"wrote {json_path}")
+    print(f"wrote {md_path}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
+    # Windows consoles may default to cp1252; the CLI help intentionally uses
+    # a Unicode arrow, so prefer UTF-8 when the stream supports reconfigure.
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is not None:
+            reconfigure(encoding="utf-8")
     argv = list(sys.argv[1:] if argv is None else argv)
     parser = argparse.ArgumentParser(
         prog="qtc",
@@ -129,6 +152,26 @@ def main(argv: list[str] | None = None) -> int:
     )
     p_run.add_argument("--detect-only", action="store_true", help="do not apply a fix or capture an after trace")
     p_run.set_defaults(func=_cmd_run)
+
+    p_pack = sub.add_parser(
+        "evidence-pack",
+        help="build a hashed before/after evidence pack from a QNX run directory",
+    )
+    p_pack.add_argument("run_dir", type=Path, help="directory containing before/ and/or after/")
+    p_pack.add_argument(
+        "--output",
+        type=Path,
+        default=None,
+        help="output directory (default: <run_dir>/evidence-pack)",
+    )
+    p_pack.add_argument(
+        "--pid",
+        type=int,
+        action="append",
+        dest="pids",
+        help="limit findings to target pid(s); repeat for before/after process IDs",
+    )
+    p_pack.set_defaults(func=_cmd_evidence_pack)
 
     # Backward compatible: `qtc TRACEFILE` or `python -m qnx_trace_copilot.cli TRACEFILE`
     if argv and argv[0] not in {"analyze", "run", "-h", "--help", "--version"} and not argv[0].startswith("-"):

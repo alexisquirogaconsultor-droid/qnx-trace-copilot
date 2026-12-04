@@ -262,14 +262,24 @@ class QnxTarget:
 
     def build_c(self, source: Path, output: Path, extra_cflags: list[str] | None = None) -> None:
         env = sdp_env()
+        try:
+            source = source.resolve(strict=True)
+        except OSError as exc:
+            raise TargetError(f"qcc source cannot be resolved: {source!s}: {exc}") from exc
+        if not source.is_file():
+            raise TargetError(f"qcc source is not a regular file: {source!s}")
         qcc = Path(env["QNX_HOST"]) / "usr" / "bin" / "qcc"
         if not qcc.exists():
             # fallback to PATH after env
             qcc = Path(shutil.which("qcc", path=env.get("PATH")) or "qcc")
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output = output.resolve()
+        # Both source and output are absolute regular paths.  In particular,
+        # a source named ``@demo.c`` or ``-demo.c`` cannot be interpreted as a
+        # qcc response file or option anymore.
         cmd = [str(qcc), "-Wall", "-Wextra", "-O2", "-o", str(output), str(source)]
         if extra_cflags:
             cmd[1:1] = extra_cflags
-        output.parent.mkdir(parents=True, exist_ok=True)
         r = subprocess.run(cmd, text=True, capture_output=True, env=env)
         if r.returncode != 0:
             raise TargetError(f"qcc failed:\n{r.stderr or r.stdout}")

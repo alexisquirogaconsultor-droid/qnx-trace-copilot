@@ -26,6 +26,21 @@ qtc run ./ipc_prio_inversion    # _NTO_CHF_FIXED_PRIORITY channel starves a prio
 qtc run ./slow_resmgr           # single-threaded resource manager queues a prio-30 client
 qtc run ./pulse_drop            # private pulse pool refuses MsgSendPulse() (EAGAIN)
 # reports: testdata/real/runs/<demo>/{timeline.html,SUMMARY.md,before,after,fixed}
+
+# Build a reviewer-ready, hashed evidence pack from an existing run. Supply
+# the before/after demo PIDs to exclude unrelated system processes:
+qtc evidence-pack testdata/real/runs/priority_inversion \
+  --pid 888854 --pid 1081366 \
+  --output outputs/demo-evidence-targeted
+# outputs: evidence-pack.json and evidence-pack.md
+```
+
+On Windows, the same flow is wrapped by `scripts/build-evidence-pack.ps1`:
+
+```powershell
+.\scripts\build-evidence-pack.ps1 .\testdata\real\runs\priority_inversion `
+  -Output .\outputs\demo-evidence-targeted `
+  -TargetPid 888854,1081366
 ```
 
 `timeline.html` is self-contained (per-thread SVG lanes, the inversion or
@@ -97,7 +112,7 @@ qtc run ./pulse_drop
 # open <out>/timeline.html and <out>/SUMMARY.md  (default out: testdata/real/runs/<demo>)
 ```
 
-Unit tests (31, no QNX needed): `PYTHONPATH=src python3 -m unittest discover -s tests -v`.
+Unit tests (35, no QNX needed): `PYTHONPATH=src python3 -m unittest discover -s tests -v`.
 Stop the guest: `kill "$(cat ~/qnx-target/output/qemu.pid)"`.
 
 ## Real before / after (not invented)
@@ -290,6 +305,6 @@ Mutex-contention findings are scoped to the target pid by default during
   `-cpu max,vendor=GenuineIntel` is the supported accelerator on this
   project; see `docs/QEMU_SETUP.md` for the KVM attempts.
 
-31 unit tests (11 for the IPC detectors, run against the real captures): `PYTHONPATH=src python3 -m unittest discover -s tests -v`
+35 unit tests (11 for the IPC detectors, run against the real captures): `PYTHONPATH=src python3 -m unittest discover -s tests -v`
 
 License: MIT.

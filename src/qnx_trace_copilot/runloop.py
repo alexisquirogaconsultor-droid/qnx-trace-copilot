@@ -18,19 +18,37 @@ from .report import format_report
 REPO = Path(__file__).resolve().parents[2]
 
 
+def _strict_source(path: Path) -> Path:
+    """Return an absolute regular file path safe to pass to qcc.
+
+    qcc accepts response-file/option-looking operands (``@file`` and
+    ``-...``).  Resolve the path before constructing the argv list so a demo
+    filename supplied by a lower-trust repository cannot become a driver
+    directive.  The caller still controls which file is selected; this only
+    removes ambiguous argv syntax and rejects non-files.
+    """
+    try:
+        resolved = path.resolve(strict=True)
+    except OSError as exc:
+        raise TargetError(f"cannot resolve demo source {path!s}: {exc}") from exc
+    if not resolved.is_file():
+        raise TargetError(f"demo source is not a regular file: {path!s}")
+    return resolved
+
+
 def resolve_demo(spec: str) -> Path:
     p = Path(spec)
     if p.suffix == ".c" and p.exists():
-        return p
+        return _strict_source(p)
     if p.exists() and p.is_file() and p.suffix == "":
         # maybe a built binary sitting next to a .c
         cand = p.with_suffix(".c")
         if cand.exists():
-            return cand
+            return _strict_source(cand)
     name = p.name.removesuffix(".c")
     for c in (REPO / "target" / f"{name}.c", Path(f"{name}.c")):
         if c.exists():
-            return c
+            return _strict_source(c)
     raise TargetError(f"cannot find demo source for {spec!r} (looked in target/)")
 
 
