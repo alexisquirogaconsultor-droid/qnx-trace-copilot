@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -15,6 +17,79 @@ from typing import Any
 from . import __version__
 from .detectors import analyze
 from .parser import parse_traceprinter
+
+
+def _safe_root(run_dir: Path) -> Path:
+    """Resolve a trusted run root and reject a symlinked root."""
+    run_dir = Path(run_dir)
+    if run_dir.is_symlink():
+        raise ValueError(f"run directory must not be a symlink: {run_dir}")
+    try:
+        resolved = run_dir.resolve(strict=True)
+    except OSError as exc:
+        raise ValueError(f"run directory cannot be resolved: {run_dir}") from exc
+    if not resolved.is_dir():
+        raise ValueError(f"run directory is not a directory: {run_dir}")
+    return resolved
+
+
+def _safe_regular(path: Path, root: Path) -> bool:
+    """Accept only regular, non-symlink descendants of *root*."""
+    if path.is_symlink():
+        raise ValueError(f"symlink is not allowed in evidence tree: {path}")
+    try:
+        resolved = path.resolve(strict=True)
+        resolved.relative_to(root)
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"evidence path escapes run directory: {path}") from exc
+    return path.is_file()
+
+
+def _trace_files(root: Path, phase: str) -> list[Path]:
+    base = root / phase
+    if base.exists() and base.is_symlink():
+        raise ValueError(f"symlinked evidence phase is not allowed: {base}")
+    if not base.exists():
+        return []
+    return sorted(
+        path for path in base.glob("*.traceprinter.txt")
+        if _safe_regular(path, root)
+    )
+
+
+def _prepare_output_dir(output_dir: Path | None) -> Path:
+    """Create or validate a non-symlink output directory."""
+    if output_dir is None:
+        return Path(tempfile.mkdtemp(prefix="qtc-evidence-pack-"))
+    output_dir = Path(output_dir)
+    if output_dir.is_symlink():
+        raise ValueError(f"output directory must not be a symlink: {output_dir}")
+    if output_dir.exists():
+        if not output_dir.is_dir():
+            raise ValueError(f"output path is not a directory: {output_dir}")
+    else:
+        output_dir.mkdir(parents=True, exist_ok=False)
+    if output_dir.is_symlink():
+        raise ValueError(f"output directory became a symlink: {output_dir}")
+    return output_dir.resolve(strict=True)
+
+
+def _atomic_write_text(path: Path, text: str) -> None:
+    """Replace a file atomically; a final symlink is replaced, never followed."""
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=path.parent,
+            prefix=f".{path.name}.", delete=False
+        ) as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+            temporary = Path(handle.name)
+        os.replace(temporary, path)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
 
 
 def _sha256(path: Path) -> str:
@@ -56,9 +131,9 @@ def _findings(path: Path, pids: set[int] | None = None) -> dict[str, Any]:
 
 def build_pack(run_dir: Path, pids: set[int] | None = None) -> dict[str, Any]:
     """Return a JSON-serializable evidence pack for one run directory."""
-    run_dir = run_dir.resolve()
-    before = sorted((run_dir / "before").glob("*.traceprinter.txt"))
-    after = sorted((run_dir / "after").glob("*.traceprinter.txt"))
+    run_dir = _safe_root(run_dir)
+    before = _trace_files(run_dir, "before")
+    after = _trace_files(run_dir, "after")
     if not before and not after:
         raise FileNotFoundError(
             f"no before/after *.traceprinter.txt files under {run_dir}"
@@ -90,7 +165,9 @@ def build_pack(run_dir: Path, pids: set[int] | None = None) -> dict[str, Any]:
         ],
     }
     for path in sorted(run_dir.rglob("*")):
-        if path.is_file() and path.suffix in {".kev", ".txt", ".md", ".c", ".log"}:
+        if path.is_symlink():
+            raise ValueError(f"symlink is not allowed in evidence tree: {path}")
+        if _safe_regular(path, run_dir) and path.suffix in {".kev", ".txt", ".md", ".c", ".log"}:
             pack["artifacts"].append(
                 {
                     "path": str(path.relative_to(run_dir)),
@@ -151,12 +228,14 @@ def markdown(pack: dict[str, Any]) -> str:
 
 
 def write_pack(
-    run_dir: Path, output_dir: Path, pids: set[int] | None = None
+    run_dir: Path, output_dir: Path | None, pids: set[int] | None = None
 ) -> tuple[Path, Path]:
     pack = build_pack(run_dir, pids=pids)
-    output_dir.mkdir(parents=True, exist_ok=True)
+    output_dir = _prepare_output_dir(output_dir)
     json_path = output_dir / "evidence-pack.json"
     md_path = output_dir / "evidence-pack.md"
-    json_path.write_text(json.dumps(pack, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    md_path.write_text(markdown(pack), encoding="utf-8")
+    _atomic_write_text(
+        json_path, json.dumps(pack, indent=2, ensure_ascii=False) + "\n"
+    )
+    _atomic_write_text(md_path, markdown(pack))
     return json_path, md_path

@@ -104,7 +104,7 @@ def _cmd_evidence_pack(args: argparse.Namespace) -> int:
     try:
         json_path, md_path = write_pack(
             args.run_dir,
-            args.output or args.run_dir / "evidence-pack",
+            args.output,
             pids=set(args.pids) if args.pids else None,
         )
     except (FileNotFoundError, OSError, ValueError) as exc:
@@ -162,7 +162,7 @@ def main(argv: list[str] | None = None) -> int:
         "--output",
         type=Path,
         default=None,
-        help="output directory (default: <run_dir>/evidence-pack)",
+        help="output directory (default: a private temporary directory outside run_dir)",
     )
     p_pack.add_argument(
         "--pid",
