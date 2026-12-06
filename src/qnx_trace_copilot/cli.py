@@ -162,7 +162,7 @@ def main(argv: list[str] | None = None) -> int:
         "--output",
         type=Path,
         default=None,
-        help="output directory (default: <run_dir>/evidence-pack)",
+        help="output directory (default: a private temporary directory outside run_dir)",
     )
     p_pack.add_argument(
         "--pid",
