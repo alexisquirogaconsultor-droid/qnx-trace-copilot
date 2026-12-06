@@ -54,7 +54,7 @@ def _ssh_opts(key: Path, known_hosts: Path, port: int) -> list[str]:
         "-p",
         str(port),
         "-o",
-        "StrictHostKeyChecking=accept-new",
+        "StrictHostKeyChecking=yes",
         "-o",
         f"UserKnownHostsFile={known_hosts}",
         "-o",
@@ -106,7 +106,7 @@ class QnxTarget:
             "-P",
             str(self.port),
             "-o",
-            "StrictHostKeyChecking=accept-new",
+            "StrictHostKeyChecking=yes",
             "-o",
             f"UserKnownHostsFile={self.known_hosts}",
             "-o",
@@ -129,7 +129,7 @@ class QnxTarget:
             "-P",
             str(self.port),
             "-o",
-            "StrictHostKeyChecking=accept-new",
+            "StrictHostKeyChecking=yes",
             "-o",
             f"UserKnownHostsFile={self.known_hosts}",
             "-o",
@@ -165,13 +165,15 @@ class QnxTarget:
         return True
 
     def boot(self, wait_s: int = 90) -> None:
+        # Never treat an arbitrary listener on 127.0.0.1:2222 as the guest.
+        # A QEMU instance must exist before any SSH reachability check; host-key
+        # verification is strict in _ssh_opts and the scp helpers below.
+        if not self.qemu_running():
+            self._start_qemu_tcg()
         if self.reachable():
-            # Reuse the already-running TCG guest; KVM is not the supported path.
             if self.cpu_mode == "tcg":
                 self.cpu_mode = f"tcg ({TCG_CPU})"
             return
-        if not self.qemu_running():
-            self._start_qemu_tcg()
         deadline = time.time() + wait_s
         last = ""
         while time.time() < deadline:
@@ -199,7 +201,7 @@ class QnxTarget:
         (image / "output").mkdir(exist_ok=True)
         serial = image / "output" / "qemu.out"
         pidf = image / "output" / "qemu.pid"
-        mon = Path("/tmp/qtc-qemu-mon.sock")
+        mon = image / "output" / "qtc-qemu-mon.sock"
         if mon.exists():
             mon.unlink()
         if serial.exists():
@@ -219,7 +221,7 @@ class QnxTarget:
             "-drive",
             f"file={disk},if=ide,id=drv0",
             "-netdev",
-            f"user,id=net0,hostfwd=tcp::{self.port}-:22",
+            f"user,id=net0,hostfwd=tcp:{DEFAULT_HOST}:{self.port}-:22",
             "-device",
             "virtio-net-pci,netdev=net0,mac=52:54:00:8b:64:1a",
             "-display",
@@ -235,7 +237,7 @@ class QnxTarget:
             "-pidfile",
             str(pidf),
         ]
-        log = Path("/tmp/qtc-qemu-stderr.txt")
+        log = image / "output" / "qtc-qemu-stderr.txt"
         with log.open("w") as err:
             proc = subprocess.Popen(
                 args,
