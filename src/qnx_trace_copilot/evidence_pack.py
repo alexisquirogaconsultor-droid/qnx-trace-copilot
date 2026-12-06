@@ -235,7 +235,7 @@ def write_pack(
     json_path = output_dir / "evidence-pack.json"
     md_path = output_dir / "evidence-pack.md"
     _atomic_write_text(
-        json_path, json.dumps(pack, indent=2, ensure_ascii=False) + "\\n"
+        json_path, json.dumps(pack, indent=2, ensure_ascii=False) + "\n"
     )
     _atomic_write_text(md_path, markdown(pack))
     return json_path, md_path
