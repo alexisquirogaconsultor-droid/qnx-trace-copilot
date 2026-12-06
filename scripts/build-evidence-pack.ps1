@@ -17,11 +17,10 @@ $scriptRoot = Split-Path -Parent $PSScriptRoot
 $src = Join-Path $scriptRoot 'src'
 $runPath = (Resolve-Path -LiteralPath $RunDir -ErrorAction Stop).Path
 
-if (-not $Output) {
-    $Output = Join-Path $runPath 'evidence-pack'
+$arguments = @('-m', 'qnx_trace_copilot.cli', 'evidence-pack', $runPath)
+if ($Output) {
+    $arguments += @('--output', $Output)
 }
-
-$arguments = @('-m', 'qnx_trace_copilot.cli', 'evidence-pack', $runPath, '--output', $Output)
 foreach ($targetPid in ($TargetPid | Where-Object { $_ -gt 0 })) {
     $arguments += @('--pid', [string]$targetPid)
 }
@@ -32,5 +31,9 @@ if ($LASTEXITCODE -ne 0) {
     throw "qtc evidence-pack failed with exit code $LASTEXITCODE"
 }
 
-Write-Output "Evidence pack written to $Output"
+if ($Output) {
+    Write-Output "Evidence pack written to $Output"
+} else {
+    Write-Output "Evidence pack written to the private temporary directory selected by qtc"
+}
 
