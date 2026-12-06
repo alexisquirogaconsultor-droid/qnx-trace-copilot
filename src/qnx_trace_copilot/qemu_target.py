@@ -11,6 +11,7 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import tempfile
 import time
 from pathlib import Path
 
@@ -87,6 +88,33 @@ class QnxTarget:
     def remote(self) -> str:
         return f"{self.user}@{self.host}"
 
+    def _image_path(self, relative: str, *, regular: bool = False) -> Path:
+        """Resolve an image-relative path without accepting symlink components."""
+        rel = Path(relative)
+        if rel.is_absolute() or ".." in rel.parts:
+            raise TargetError(f"image path must stay beneath QTC_QNX_IMAGE: {relative}")
+        image = Path(self.image_dir)
+        if image.is_symlink():
+            raise TargetError(f"QNX image root must not be a symlink: {image}")
+        try:
+            root = image.resolve(strict=True)
+        except OSError as exc:
+            raise TargetError(f"QNX image root cannot be resolved: {image}") from exc
+        if not root.is_dir():
+            raise TargetError(f"QNX image root is not a directory: {root}")
+        if os.name != "nt":
+            st = root.stat()
+            if st.st_uid != os.getuid() or st.st_mode & 0o022:
+                raise TargetError(f"QNX image root must be private and user-owned: {root}")
+        candidate = root
+        for component in rel.parts:
+            candidate = candidate / component
+            if candidate.is_symlink():
+                raise TargetError(f"symlinked QNX image path is rejected: {candidate}")
+        if regular and not candidate.is_file():
+            raise TargetError(f"QNX image artifact is not a regular file: {candidate}")
+        return candidate
+
     def ssh(self, remote_cmd: str, timeout: int = 120) -> subprocess.CompletedProcess[str]:
         cmd = ["ssh", *_ssh_opts(self.ssh_key, self.known_hosts, self.port), self.remote, remote_cmd]
         return subprocess.run(cmd, text=True, capture_output=True, timeout=timeout)
@@ -151,12 +179,28 @@ class QnxTarget:
         return r.returncode == 0 and "QNX" in (r.stdout + r.stderr)
 
     def qemu_running(self) -> bool:
-        pidf = self.image_dir / "output" / "qemu.pid"
-        if not pidf.exists():
+        try:
+            output = self._image_path("output")
+        except TargetError:
+            return False
+        pidf = None
+        if getattr(self, "runtime_dir", None) is not None:
+            pidf = self.runtime_dir / "qemu.pid"
+        else:
+            for candidate in sorted(output.glob(".qtc-runtime-*/qemu.pid"), reverse=True):
+                if not candidate.is_symlink():
+                    self.runtime_dir = candidate.parent
+                    pidf = candidate
+                    break
+            if pidf is None:
+                # Compatibility with an older instance, still rejecting links.
+                legacy = self._image_path("output/qemu.pid")
+                pidf = legacy if legacy.exists() else None
+        if pidf is None or pidf.is_symlink() or not pidf.exists():
             return False
         try:
             pid = int(pidf.read_text().strip())
-        except ValueError:
+        except (OSError, ValueError):
             return False
         try:
             os.kill(pid, 0)
@@ -181,8 +225,8 @@ class QnxTarget:
                 self.cpu_mode = f"tcg ({TCG_CPU})"
                 return
             time.sleep(2)
-            serial = self.image_dir / "output" / "qemu.out"
-            if serial.exists():
+            serial = (self.runtime_dir / "qemu.out") if getattr(self, "runtime_dir", None) else self._image_path("output/qemu.out")
+            if serial.exists() and not serial.is_symlink():
                 last = serial.read_text(errors="replace")[-200:]
         raise TargetError(
             f"QNX guest did not accept SSH on {self.host}:{self.port} within {wait_s}s. "
@@ -190,22 +234,24 @@ class QnxTarget:
         )
 
     def _start_qemu_tcg(self) -> None:
-        image = self.image_dir
-        ifs = image / "output" / "ifs.bin"
-        disk = image / "output" / "disk-qemu.vmdk"
-        if not ifs.exists() or not disk.exists():
+        image = Path(self.image_dir)
+        output = self._image_path("output")
+        output.mkdir(exist_ok=True)
+        try:
+            ifs = self._image_path("output/ifs.bin", regular=True)
+            disk = self._image_path("output/disk-qemu.vmdk", regular=True)
+        except TargetError as exc:
             raise TargetError(
-                f"No QEMU image at {image} (need output/ifs.bin and output/disk-qemu.vmdk). "
+                f"No safe QEMU image at {image} (need regular output/ifs.bin and output/disk-qemu.vmdk). "
                 "Build with mkqnximage --type=qemu --arch=x86_64"
-            )
-        (image / "output").mkdir(exist_ok=True)
-        serial = image / "output" / "qemu.out"
-        pidf = image / "output" / "qemu.pid"
-        mon = image / "output" / "qtc-qemu-mon.sock"
-        if mon.exists():
-            mon.unlink()
-        if serial.exists():
-            serial.write_bytes(b"")
+            ) from exc
+        # All runtime files live in a private, unpredictable directory.  The
+        # QEMU process never receives a pathname in a shared /tmp directory.
+        self.runtime_dir = Path(tempfile.mkdtemp(prefix=".qtc-runtime-", dir=output))
+        serial = self.runtime_dir / "qemu.out"
+        pidf = self.runtime_dir / "qemu.pid"
+        mon = self.runtime_dir / "qtc-qemu-mon.sock"
+        log = self.runtime_dir / "qtc-qemu-stderr.txt"
         qemu = shutil.which("qemu-system-x86_64")
         if not qemu:
             raise TargetError("qemu-system-x86_64 not found")
@@ -237,8 +283,7 @@ class QnxTarget:
             "-pidfile",
             str(pidf),
         ]
-        log = image / "output" / "qtc-qemu-stderr.txt"
-        with log.open("w") as err:
+        with log.open("x") as err:
             proc = subprocess.Popen(
                 args,
                 cwd=str(image),
@@ -253,8 +298,11 @@ class QnxTarget:
         self.cpu_mode = f"tcg ({TCG_CPU})"
 
     def stop(self) -> None:
-        pidf = self.image_dir / "output" / "qemu.pid"
-        if not pidf.exists():
+        if getattr(self, "runtime_dir", None) is not None:
+            pidf = self.runtime_dir / "qemu.pid"
+        else:
+            pidf = self._image_path("output/qemu.pid")
+        if pidf.is_symlink() or not pidf.exists():
             return
         try:
             pid = int(pidf.read_text().strip())
