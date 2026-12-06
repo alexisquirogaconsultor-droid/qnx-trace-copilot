@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 from qnx_trace_copilot.runloop import resolve_demo
-from qnx_trace_copilot.qemu_target import TargetError
+from qnx_trace_copilot.qemu_target import TargetError, _ssh_opts
 
 
 class DemoPathSecurityTests(unittest.TestCase):
@@ -21,4 +21,9 @@ class DemoPathSecurityTests(unittest.TestCase):
     def test_missing_demo_is_rejected(self) -> None:
         with self.assertRaises(TargetError):
             resolve_demo("-missing-demo.c")
+
+    def test_ssh_requires_pinned_host_key(self) -> None:
+        opts = _ssh_opts(Path("/tmp/test-key"), Path("/tmp/test-known-hosts"), 2222)
+        self.assertIn("StrictHostKeyChecking=yes", opts)
+        self.assertNotIn("StrictHostKeyChecking=accept-new", opts)
 
